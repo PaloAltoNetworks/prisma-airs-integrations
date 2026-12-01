@@ -1,0 +1,3 @@
+{
+  "endpoints": ["GET /v1/models"]
+}

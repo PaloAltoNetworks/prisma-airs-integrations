@@ -1,0 +1,5 @@
+{
+  "host": "https://api.openai.com",
+  "chat_path": "/v1/chat/completions",
+  "models_path": "/v1/models"
+}
