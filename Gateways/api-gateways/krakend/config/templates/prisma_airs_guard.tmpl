@@ -1,0 +1,6 @@
+"modifier/lua-proxy": {
+  "sources": [{{ printf "%s/core.lua" .service.lua_dir | toJson }}, {{ printf "%s/krakend.lua" .service.lua_dir | toJson }}],
+  "allow_open_libs": true,
+  "pre": {{ printf "prisma_airs.pre([==[%s]==])" (.prisma_airs | toJson) | toJson }},
+  "post": {{ printf "prisma_airs.post([==[%s]==])" (.prisma_airs | toJson) | toJson }}
+}
