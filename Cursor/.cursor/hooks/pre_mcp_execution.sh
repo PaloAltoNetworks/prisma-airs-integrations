@@ -57,9 +57,12 @@ if [[ -z "$TOOL_NAME" ]]; then
     exit 0
 fi
 
-# --- preToolUse fires for every tool; only MCP calls are scanned ---
+# --- preToolUse fires for every tool; only MCP calls are scanned there ---
+# beforeMCPExecution is always scanned (it may send a bare tool name without the MCP: prefix).
 
-if [[ "$TOOL_NAME" != MCP:* ]]; then
+HOOK_EVENT=$(printf '%s' "$INPUT_JSON" | jq -r '.hook_event_name // empty' 2>/dev/null)
+
+if [[ "$HOOK_EVENT" == "preToolUse" && "$TOOL_NAME" != MCP:* ]]; then
     print_allow
     exit 0
 fi
