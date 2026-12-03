@@ -13,7 +13,7 @@ The contents of this repository are community examples and reference implementat
 | Scanning Phase | Hook | Description |
 |----------------|------|-------------|
 | Prompt | `beforeSubmitPrompt` | Scans user prompts before the agent processes them |
-| Pre-tool call (MCP) | `beforeMCPExecution` | Scans MCP tool inputs via AIRS `tool_event` content type |
+| Pre-tool call (MCP) | `beforeMCPExecution`, `preToolUse` | Scans MCP tool inputs via AIRS `tool_event` content type (`preToolUse` covers Cloud Agents) |
 | Post-tool call (MCP) | `postToolUse` | Scans MCP tool outputs via AIRS `tool_event` content type |
 | Post-tool call (Shell) | `postToolUse` | Scans shell command output via AIRS `response` content type |
 | Response | `afterAgentResponse` | Scans completed agent responses |
@@ -53,7 +53,7 @@ Four security checkpoints protect each agent interaction:
 | Script | Cursor Hook | Purpose | Blocking Method |
 |--------|-------------|---------|-----------------|
 | `pre_submit_prompt.sh` | `beforeSubmitPrompt` | Block malicious user prompts | `{"continue":false}` + exit 2 |
-| `pre_mcp_execution.sh` | `beforeMCPExecution` | Validate MCP tool inputs | `{"permission":"deny"}` + exit 2 |
+| `pre_mcp_execution.sh` | `beforeMCPExecution`, `preToolUse` | Validate MCP tool inputs (non-MCP tools pass through) | `{"permission":"deny"}` + exit 2 |
 | `scan_response.sh` | `postToolUse` | Scan MCP + Shell tool outputs | `{"updated_mcp_tool_output":"..."}` |
 | `agent_response_scan.sh` | `afterAgentResponse` | Scan completed agent responses | exit 2 |
 
@@ -148,6 +148,8 @@ tail -f .cursor/hooks/prisma-airs.log
 ### Timeout
 
 All AIRS API calls are capped at **3 seconds** (`TIMEOUT_SECONDS` in `prisma-airs.sh`). Hooks **fail closed** on missing credentials — if the API key or profile is not configured, actions are blocked rather than silently allowed.
+
+Cursor reads `timeout` in `hooks.json` as **seconds**; each hook is set to 10. The blocking hooks (`beforeSubmitPrompt`, `beforeMCPExecution`, `preToolUse`) set `failClosed: true`, so a hook that crashes, times out, or can't find `jq` blocks instead of allowing. If AIRS itself is unreachable, the scripts still allow.
 
 ---
 
@@ -269,6 +271,19 @@ Tool inputs and outputs are truncated to **20,000 characters** before sending to
 ### API Dependency
 
 Hooks require network access to the Prisma AIRS API. Hooks **fail closed** when credentials are missing — actions are blocked until configuration is corrected.
+
+---
+
+## Cursor Cloud Agents
+
+The same hooks run in Cloud Agents when committed to the repository:
+
+- Add `PRISMA_AIRS_API_KEY` and `PRISMA_AIRS_PROFILE_NAME` (or `_ID`) as Cloud Agent secrets; the scripts read them from the environment when there is no `.env`.
+- Install `jq` with `.cursor/environment.json`: `{"install": "sudo apt-get update -y && sudo apt-get install -y jq curl"}`.
+- The first turn of a new Cloud Agent can run before hooks are active, so it is not scanned.
+- `beforeMCPExecution` does not fire in managed Cloud Agents; MCP calls are scanned through `preToolUse`.
+- `afterAgentResponse` and `postToolUse` scan and log but cannot block. HTTP MCP tool output arrives redacted in `postToolUse`.
+- Repo hooks also run in the local Cursor app. Without the key on the laptop, the prompt hook blocks every local prompt.
 
 ---
 
