@@ -62,6 +62,8 @@ flowchart LR
 <br>
 
 Cursor reads hook decisions from **stdout** (there is no fd 3). **Pre-tool** is the hard block: `beforeShellExecution` / `beforeMCPExecution` return `{"permission":"deny"}`. **Post-tool** (`postToolUse`) can't hard-block, but it scans the tool output and — for **MCP tools** — **redacts** the model-visible result (`updated_mcp_tool_output`) plus warns (`additional_context`); non-MCP output can only be warned (Cursor's redaction is MCP-only). `beforeSubmitPrompt` is **advisory** (record-only), and Cursor exposes **no way to block the model's answer** (`afterAgentResponse` doesn't fire in the CLI). Tool input/output is scanned as a `tool_event` (`tools/call`) for **indirect prompt injection**.
+
+**Cloud Agents and hook settings.** Managed Cursor Cloud Agents do not fire `beforeMCPExecution`; MCP calls arrive through `preToolUse` (`tool_name` `MCP:<tool>`), so `preToolUse` is registered and scans MCP calls only (built-in tools pass through to their own hooks). Cursor reads `timeout` in `hooks.json` as **seconds**; each hook is set to 15. The input-side hooks set `failClosed: true`, so a hook that crashes or times out blocks instead of allowing.
 </details>
 
 ## Correlation IDs

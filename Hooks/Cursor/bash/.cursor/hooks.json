@@ -5,31 +5,43 @@
     "beforeSubmitPrompt": [
       {
         "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event beforeSubmitPrompt",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": true
       }
     ],
     "beforeShellExecution": [
       {
         "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event beforeShellExecution",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": true
       }
     ],
     "beforeMCPExecution": [
       {
         "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event beforeMCPExecution",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": true
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event preToolUse",
+        "timeout": 15,
+        "failClosed": true
       }
     ],
     "postToolUse": [
       {
         "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event postToolUse",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": false
       }
     ],
     "afterAgentResponse": [
       {
         "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event afterAgentResponse",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": false
       }
     ]
   }
