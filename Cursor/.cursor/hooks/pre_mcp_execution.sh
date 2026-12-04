@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cursor beforeMCPExecution / preToolUse hook
+# Cursor preToolUse hook (also handles beforeMCPExecution if registered)
 # Scans MCP tool input via Prisma AIRS before execution (tool_event content type).
 # Can block the tool call when AIRS flags the input (e.g. prompt injection, malicious params).
 # Managed Cloud Agents do not fire beforeMCPExecution; MCP calls arrive via preToolUse
