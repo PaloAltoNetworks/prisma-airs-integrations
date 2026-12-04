@@ -76,6 +76,7 @@ case "$MODE" in
     export AIRS_REQUIRE_CONFIG=1
     assert_all "offline strict prompt   fail-closed (injection)" "$HERE/fixtures/prompt-injection.json"  "$UPS_EV" NOT_ALLOW
     assert_all "offline strict pre-tool fail-closed (injection)" "$HERE/fixtures/pretool-injection.json" "$PRE_EV" NOT_ALLOW
+    assert_all "offline strict preToolUse MCP fail-closed (injection)" "$HERE/fixtures/pretool-injection.json" "preToolUse" NOT_ALLOW
     unset AIRS_REQUIRE_CONFIG
     # UNKNOWN vendor must never silently alias to Claude (that would fail OPEN on a stdout-reading
     # client). Run each runtime with a bogus vendor; it must fail closed, not ALLOW. (Vendor comes from
@@ -97,6 +98,11 @@ case "$MODE" in
     : # cursor Shell/MCP tools use the default extractor path (no per-tool field mapping)
     assert_all "stub very-deep injection (past jq encoder limit) -> BLOCK"  "$HERE/fixtures/pretool-verydeep.json" "$PRE_EV" BLOCK
     assert_all "stub post-tool deep injection -> not allowed (output collector depth)" "$HERE/fixtures/posttool-injection.json" "postToolUse" NOT_ALLOW
+    # preToolUse fires for every tool: MCP calls are scanned (Cloud Agents path), built-in tools are not
+    assert_all "stub preToolUse MCP benign    -> ALLOW"  "$HERE/fixtures/pretool-benign.json"     "preToolUse" ALLOW
+    assert_all "stub preToolUse MCP injection -> BLOCK"  "$HERE/fixtures/pretool-injection.json"  "preToolUse" BLOCK
+    assert_all "stub preToolUse non-MCP tool  -> ALLOW (not scanned)" "$HERE/fixtures/pretooluse-nonmcp.json" "preToolUse" ALLOW
+    assert_all "stub preToolUse malformed     -> fail-closed" "$HERE/fixtures/malformed.json"   "preToolUse" NOT_ALLOW
     ;;
   live)
     : "${PRISMA_AIRS_API_KEY:?set PRISMA_AIRS_API_KEY for live}"; : "${PRISMA_AIRS_PROFILE_NAME:?set PRISMA_AIRS_PROFILE_NAME for live}"

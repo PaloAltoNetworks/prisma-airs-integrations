@@ -604,6 +604,10 @@ async function route(input, cfg, log, caps) {
     case "UserPromptSubmit":
       return { event, decision: await handle(input, cfg, log, caps, "UserPromptSubmit", "input", cfgErr, promptContent(input), "user prompt") };
     case "PreToolUse": {
+      if (input.airs_skip_non_mcp) {
+        log.debug("preToolUse: non-MCP tool, not scanned");
+        return { event, decision: ALLOW };
+      }
       const plan = caps.grokPayload ? grokPreToolContent(input) : preToolContent(input);
       return { event, decision: await handle(input, cfg, log, caps, "PreToolUse", "input", cfgErr, plan, `${input.tool_name ?? "tool"} input`) };
     }
@@ -866,6 +870,8 @@ function mapEvent3(name) {
       return "PreToolUse";
     case "beforeMCPExecution":
       return "PreToolUse";
+    case "preToolUse":
+      return "PreToolUse";
     case "postToolUse":
       return "PostToolUse";
     case "afterAgentResponse":
@@ -892,6 +898,11 @@ var cursorAdapter = {
       input.tool_input = { command: raw.command };
     } else if (raw.tool_name !== void 0) {
       input.tool_name = normalizeToolName(raw.tool_name);
+    }
+    // preToolUse fires for every tool; only MCP calls are scanned there (covers Cloud Agents,
+    // where beforeMCPExecution does not fire). Built-in tools have their own hooks.
+    if (eventName === "preToolUse" && !(typeof raw.tool_name === "string" && raw.tool_name.startsWith("MCP:"))) {
+      input.airs_skip_non_mcp = true;
     }
     if (input.tool_response === void 0 && raw.tool_output !== void 0) input.tool_response = raw.tool_output;
     if (input.last_assistant_message === void 0) {
@@ -1323,6 +1334,7 @@ var INPUT_EVENTS = /* @__PURE__ */ new Set([
   "beforeSubmitPrompt",
   "beforeShellExecution",
   "beforeMCPExecution",
+  "preToolUse",
   "BeforeAgent",
   "BeforeTool",
   // Antigravity/Gemini turn-start alias — the adapter maps it to UserPromptSubmit (input),

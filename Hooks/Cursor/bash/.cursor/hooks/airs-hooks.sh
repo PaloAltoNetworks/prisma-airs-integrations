@@ -150,6 +150,7 @@ case "$VENDOR" in
       beforeSubmitPrompt)   IEVENT="UserPromptSubmit" ;;
       beforeShellExecution) IEVENT="PreToolUse" ;;
       beforeMCPExecution)   IEVENT="PreToolUse" ;;
+      preToolUse)           IEVENT="PreToolUse" ;;
       postToolUse)          IEVENT="PostToolUse" ;;
       afterAgentResponse)   IEVENT="Stop" ;;
       *) IEVENT="" ;;
@@ -480,6 +481,17 @@ fi
 # unknown / unhandled event -> allow silently
 # ----------------------------------------------------------------------------
 [ -z "$IEVENT" ] && { dbg "unhandled event '$RAW_EVENT' for vendor '$VENDOR'"; render allow ""; }
+
+# Cursor preToolUse fires for every tool. Built-in tools are covered by beforeShellExecution and the
+# other dedicated hooks, so only MCP calls (tool_name "MCP:...") are scanned here. This is what covers
+# MCP in managed Cloud Agents, where beforeMCPExecution does not fire. Runs after the dependency gate,
+# so a missing jq still fails closed.
+if [ "$VENDOR" = "cursor" ] && [ "$RAW_EVENT" = "preToolUse" ]; then
+  case "$(j '.tool_name // empty')" in
+    MCP:*) ;;
+    *) dbg "preToolUse: non-MCP tool, not scanned"; render allow "" ;;
+  esac
+fi
 
 # ----------------------------------------------------------------------------
 # jq helpers shared across content extraction

@@ -5,31 +5,36 @@
     "beforeSubmitPrompt": [
       {
         "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName beforeSubmitPrompt",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": true
       }
     ],
     "beforeShellExecution": [
       {
         "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName beforeShellExecution",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": true
       }
     ],
-    "beforeMCPExecution": [
+    "preToolUse": [
       {
-        "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName beforeMCPExecution",
-        "timeout": 15000
+        "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName preToolUse",
+        "timeout": 15,
+        "failClosed": true
       }
     ],
     "postToolUse": [
       {
         "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName postToolUse",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": false
       }
     ],
     "afterAgentResponse": [
       {
         "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName afterAgentResponse",
-        "timeout": 15000
+        "timeout": 15,
+        "failClosed": false
       }
     ]
   }
