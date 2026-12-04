@@ -16,13 +16,6 @@
         "failClosed": true
       }
     ],
-    "beforeMCPExecution": [
-      {
-        "command": "node .cursor/hooks/hooks.mjs --vendor cursor --event beforeMCPExecution",
-        "timeout": 15,
-        "failClosed": true
-      }
-    ],
     "preToolUse": [
       {
         "command": "node .cursor/hooks/hooks.mjs --vendor cursor --event preToolUse",

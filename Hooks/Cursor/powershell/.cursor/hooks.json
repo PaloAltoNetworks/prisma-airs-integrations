@@ -16,13 +16,6 @@
         "failClosed": true
       }
     ],
-    "beforeMCPExecution": [
-      {
-        "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName beforeMCPExecution",
-        "timeout": 15,
-        "failClosed": true
-      }
-    ],
     "preToolUse": [
       {
         "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/airs-hooks.ps1 -Vendor cursor -EventName preToolUse",

@@ -16,13 +16,6 @@
         "failClosed": true
       }
     ],
-    "beforeMCPExecution": [
-      {
-        "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event beforeMCPExecution",
-        "timeout": 15,
-        "failClosed": true
-      }
-    ],
     "preToolUse": [
       {
         "command": "bash .cursor/hooks/airs-hooks.sh --vendor cursor --event preToolUse",
