@@ -16,6 +16,7 @@ Fixes from a review of 3.1, in [`sharedflow-v3/`](sharedflow-v3/). Every change,
 - A non-ASCII `x-user-id` or model name no longer gets a request refused for being over 100 bytes, Prisma AIRS's limit. If it is still over the limit, the user id is left out and the model name is cut.
 - A body that repeats a key, with one copy written using a `\u` escape, is now treated like any other repeated key: refused, unless `onScanError` is `allow`.
 - `deploy.sh` refuses the placeholder profile `your-airs-profile`.
+- `deploy.sh` creates the config map with Apigee's setting **Mask values** on, so the Apigee console and API show asterisks for all its entries, the profile included. A map that exists keeps its setting, and a full run of `deploy.sh` tells you when its values show. On a masked map the script can't read the authentication mode back, so a run in bearer mode that replaces the token always waits five minutes.
 
 **Added**
 - `deploy.sh` takes `APIGEE_API_HOST`, for Apigee organizations with data residency.
@@ -23,6 +24,8 @@ Fixes from a review of 3.1, in [`sharedflow-v3/`](sharedflow-v3/). Every change,
 **Security**
 - The example proxies verify an API key and check the backend's certificate. Before, anyone who could reach the LLM example could call Vertex AI with the deployment's service account, on any path. **If you deployed the LLM example from 3.0 or 3.1, which their `deploy.sh` does by default, redeploy it with this version's `deploy.sh`, or undeploy `airs-llm-guard`.** Upgrading with `EXAMPLES=none` leaves it open.
 - `deploy.sh` hands gcloud's access token to curl in a file only you can read, not on the command line.
+- **If the `deploy.sh` of V2, 3.0 or 3.1 made your config map, turn on Mask values for it:** until you do, the Apigee console and API show the Prisma AIRS key to anyone who may read the map's entries ([README](sharedflow-v3/README.md#the-config-map)).
+- Apigee's Debug view shows your callers' API keys, which the example proxies now check, until you mask them. The examples keep their own copy out of it, and the README has the mask for the rest ([README](sharedflow-v3/README.md#your-callers-keys-in-debug)).
 - A Prisma AIRS HTTP 400 that names a field of the scan request itself is never passed, whatever `onScanError` and `failOpen` say.
 
 **Fixed**

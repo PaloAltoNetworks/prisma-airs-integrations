@@ -146,15 +146,16 @@ V2 removed `<system-reminder>` blocks from Claude Code's scan text because, by V
 
 ## Rotate the Prisma AIRS key after upgrading
 
-V2 reads the key into the ordinary flow variable `airs.token`, and sets the `x-pan-token` header on a scan request message with a plain name. Apigee's Debug view shows both (A25). Measured live with v3's own scan request, before it moved to a `private.` name, a header set that way showed the key's value in Debug. So anyone who could start a Debug session on an environment running V2 could read the key, and Debug sessions recorded under V2 can still show it.
+V2 reads the key into the ordinary flow variable `airs.token`, and sets the `x-pan-token` header on a scan request message with a plain name. Apigee's Debug view shows both (A25). Measured live with v3's own scan request, before it moved to a `private.` name, a header set that way showed the key's value in Debug. So anyone who could start a Debug session on an environment running V2, or open a recorded one, could read the key, and Debug sessions recorded under V2 can still show it.
 
 v3 holds the key only in `private.airs3_token` and sends it on the message `private.airs3_scan`; Debug then showed it nowhere. After upgrading:
 
-1. Issue a new Prisma AIRS API key.
-2. Write it to the config map's `airs_token` entry: run `deploy.sh` again with the new `AIRS_TOKEN`.
-3. Wait five minutes, the config map's cache time, so that every request uses the new key.
-4. Revoke the old key.
-5. Delete any Debug sessions recorded while V2 ran.
+1. Turn on **Mask values** for the config map ([README, The config map](README.md#the-config-map)). V2's `deploy.sh` made it without, so the Apigee console and API show its values to anyone who may read them.
+2. Issue a new Prisma AIRS API key.
+3. Write it to the config map's `airs_token` entry: run `deploy.sh` again with the new `AIRS_TOKEN`.
+4. Wait five minutes, the config map's cache time, so that every request uses the new key.
+5. Revoke the old key.
+6. Delete any Debug sessions recorded while V2 ran, and any copy someone downloaded.
 
 ---
 
@@ -196,7 +197,12 @@ Most of the rest needs nothing from you. Four things can change what you see:
 - **Flow hooks deployed with v3.2's `deploy.sh` refuse a listed route when `airs_hook` can't be read,** where v3.1 passed it unscanned, and unlisted proxies no longer enter v3 at all. Run `deploy.sh` again with your `HOOK_ROUTES` to get the new hook SharedFlows. The routes then sit in two places, `airs_hook` and the hook SharedFlows' condition, both written from `HOOK_ROUTES`: change them by rerunning `deploy.sh`, since a route added to `airs_hook` alone never reaches v3.
 - **`deploy.sh` refuses `AIRS_PROFILE=your-airs-profile`,** `example.env`'s placeholder.
 
-The changes, by the review's finding (11 December 2026; the unit cases carry `V32-` and the finding's letter and number, and those of a second review of v3.2 itself, the same day, `V32G-`):
+**Two settings of your environment are worth a look,** because a deploy doesn't change them for you:
+
+- **Mask your config map's values.** v3.2's `deploy.sh` creates the map with Apigee's setting **Mask values** on, but a map that exists keeps its setting. Until you turn it on, the Apigee console and API show the Prisma AIRS key to anyone who may read the map's entries ([README, The config map](README.md#the-config-map)).
+- **Mask your callers' keys in Debug.** The examples now check an API key, and Apigee's Debug view shows it until you mask it ([README, Your callers' keys in Debug](README.md#your-callers-keys-in-debug)).
+
+The changes, by the review's finding (11 December 2026; the unit cases carry `V32-` and the finding's letter and number, those of a second review of v3.2 itself, the same day, `V32G-`, those of the LLM example's path rule `V32E-`, and those added on 14 December `V32S-`):
 
 | Finding | What v3.1 did | What v3.2 does |
 |---|---|---|
@@ -214,6 +220,8 @@ The changes, by the review's finding (11 December 2026; the unit cases carry `V3
 | X4, X1 | The FedRAMP Moderate host refused; the region set on each proxy only | Every host pan.dev lists; the config map entry `airs_endpoint` (`AIRS_ENDPOINT` in `deploy.sh`) |
 | P4, P5 | `deploy.sh` put gcloud's access token on curl's command line, and always called the global Apigee API | The token in a file only you can read; `APIGEE_API_HOST` for data residency |
 | X5 | A misspelt name in `airs_hook`'s settings silently ignored | Logged as `settings_unknown` |
+| S1, S2 | The examples took no client key (P1). A key that Apigee's VerifyAPIKey checks shows in Apigee's Debug view, under several names | The examples' own copy has a `private.` name, which Debug leaves out (S1), and the README has a ready Debug mask for the names Apigee keeps the key and the app's secret under (S2) |
+| S3 | `deploy.sh` created the config map with its values readable in the Apigee console and through its API, the key and the token included | Created with **Mask values** on; a map that exists keeps its setting, and a full run of `deploy.sh` says when its values show |
 
 ---
 

@@ -61,7 +61,7 @@ Upgrading from V2 takes a few steps, among them a service account and a key rota
 
 ### New in v3.2
 
-Fixes from a review of v3.1 (11 December 2026), each tested live on runtime 1-18-0-apigee-11 or in the unit suite, except parts of `deploy.sh` that ran only offline, against stand-ins for gcloud and curl ([VERIFICATION.md](VERIFICATION.md#not-yet-measured-live) names them). [MIGRATION.md](MIGRATION.md#v31-to-v32) lists every change:
+Fixes from a review of v3.1 (11 December 2026), each tested live on runtime 1-18-0-apigee-11 or -12, or in the unit suite, except parts of `deploy.sh` that ran only offline, against stand-ins for gcloud, curl and sleep ([VERIFICATION.md](VERIFICATION.md#not-yet-measured-live) names them). [MIGRATION.md](MIGRATION.md#v31-to-v32) lists every change:
 
 | Change | Before (v3.1) | Now (v3.2) |
 |---|---|---|
@@ -75,6 +75,7 @@ Fixes from a review of v3.1 (11 December 2026), each tested live on runtime 1-18
 | **Anthropic's MCP connector** | The remote server's tool list (`mcp_tool_listing`) not scanned on requests | Scanned as tool text |
 | **Streaming switches** | Only `"stream": true` and `alt=sse` written exactly | Every spelling a model API reads as a stream |
 | **`deploy.sh`** | Passed gcloud's access token on curl's command line | Passes it in a file only you can read; takes a data-residency API host |
+| **Secrets in the console and in Debug** | Apigee's console and API showed the config map's values, the Prisma AIRS key included, in plain text | `deploy.sh` creates the map with its values masked ([The config map](#the-config-map)). The examples, which now take an API key, keep their copy of it out of Debug, and a ready command masks Apigee's own copies ([Your callers' keys in Debug](#your-callers-keys-in-debug)) |
 
 ---
 
@@ -114,7 +115,7 @@ Nothing the caller sends decides what gets scanned. No header switches scanning 
 ## Prerequisites
 
 - **Apigee X**, with an environment that allows shared flows and the JavaScript and ServiceCallout policies: Intermediate or Comprehensive. A Pay-as-you-go Base environment allows none of them.
-  - v3 was measured on runtime 1-18-0-apigee-8, and v3.2 on 1-18-0-apigee-11, both on evaluation organizations ([VERIFICATION.md](VERIFICATION.md)).
+  - v3 was measured on runtime 1-18-0-apigee-8, and v3.2 on 1-18-0-apigee-11; its example proxies, config map and Debug view also on 1-18-0-apigee-12. Each was an evaluation organization ([VERIFICATION.md](VERIFICATION.md)).
   - Not covered: Apigee hybrid, Apigee Edge, and the Apigee Extension Processor, where a ServiceCallout can't run.
 - **A service account** for the deployment. The SharedFlow's log step writes to Cloud Logging, so Apigee refuses to deploy it without one (`MISSING_SERVICE_ACCOUNT`). It needs:
   - `roles/logging.logWriter`;
@@ -155,12 +156,12 @@ chmod 600 .env
 
 `deploy.sh`, in order:
 
-1. Creates the config map `airs-config` in the environment, encrypted, unless it exists, and writes its entries: `airs_token` (when `AIRS_TOKEN` is set), `airs_profile`, `airs_endpoint` (when `AIRS_ENDPOINT` is set), and with an [OAuth 2.0 token](#oauth-20-tokens) `airs_bearer`, then `airs_auth_mode`. When that token replaces one already in the map and the mode switches to bearer, `airs_auth_mode` is written last, five minutes after the token. It never prints the key or the token.
+1. Creates the config map `airs-config` in the environment, encrypted and with its values masked, unless it exists ([The config map](#the-config-map)), and writes its entries: `airs_token` (when `AIRS_TOKEN` is set), `airs_profile`, `airs_endpoint` (when `AIRS_ENDPOINT` is set), and with an [OAuth 2.0 token](#oauth-20-tokens) `airs_bearer`, then `airs_auth_mode`. When that token replaces one already in the map and the mode switches to bearer, `airs_auth_mode` is written last, five minutes after the token. On a masked map `deploy.sh` can't tell whether the mode was bearer already, so it waits either way. It never prints the key or the token.
 2. Imports the SharedFlow as a new revision of `PANW-AIRS` (or of `SHAREDFLOW_NAME`) and deploys it with the service account.
 3. Imports and deploys the example proxies named in `EXAMPLES` (`llm` by default), with the same service account.
 4. Waits until each deployment reports READY, up to five minutes each, and stops if one reports ERROR.
 5. v3.2: gives the examples' callers an API key: an API product with the deployed examples (`EXAMPLE_PRODUCT`), a developer (`EXAMPLE_DEVELOPER`) and an app (`EXAMPLE_APP`), each created when missing. A new app's key is saved, as the header line `x-api-key: <key>`, to `EXAMPLE_KEY_FILE` (readable by you alone), for `curl -H @file`; it is never printed. Keys can take a minute to start working.
-6. With `HOOK_ROUTES` set, sets up the [flow hooks](#flow-hooks) after the SharedFlow and before the example proxies; or last, five minutes after a new token that replaced one, when their settings switch to bearer mode.
+6. With `HOOK_ROUTES` set, sets up the [flow hooks](#flow-hooks) after the SharedFlow and before the example proxies; or last, five minutes after a new token that replaced one, when their settings switch to bearer mode (on a masked map, whenever they say bearer).
 7. With `APIGEE_HOST` set and `llm` in `EXAMPLES`, prints smoke-test commands for the LLM example.
 
 It asks `gcloud` for a fresh access token before each call and hands it to curl in a file only you can read, never on a command line. If `gcloud` gives none, it stops and asks you to run `gcloud auth login`.
@@ -187,7 +188,7 @@ Run it again to change the key or the profile, or to deploy a new revision: it r
 | `APIGEE_HOST` | `--host=HOST` | none | Your environment group's host name, to print smoke-test commands |
 | `SMOKE_MODEL` | none | `gemini-3.8-flash` | The Gemini model the smoke tests name |
 | `AIRS_AUTH_MODE` | `--auth-mode=MODE` | none | `apikey` or `bearer` (v3.1), written as the config map entry `airs_auth_mode`: the mode of every proxy that sets no `prismaAirsAuthMode`. Unset leaves the entry as it is |
-| `AIRS_BEARER` | none | (required with `bearer`) | The [OAuth 2.0 token](#oauth-20-tokens), written as `airs_bearer` before `airs_auth_mode`; when it replaces a token already in the map and the mode switches to bearer, the mode is written last, five minutes after it. Accepted only from the env file or the environment, as `AIRS_TOKEN` is; whitespace around it is dropped, and the script stops, writing nothing, unless it is then 1 to 4,096 printable ASCII characters with no spaces |
+| `AIRS_BEARER` | none | (required with `bearer`) | The [OAuth 2.0 token](#oauth-20-tokens), written as `airs_bearer` before `airs_auth_mode`; when it replaces a token already in the map and the mode switches to bearer (on a masked map, whenever `AIRS_AUTH_MODE` is `bearer`), the mode is written last, five minutes after it. Accepted only from the env file or the environment, as `AIRS_TOKEN` is; whitespace around it is dropped, and the script stops, writing nothing, unless it is then 1 to 4,096 printable ASCII characters with no spaces |
 | none | `--bearer-only` | | Renewal by hand: writes only `airs_bearer`, to a config map that exists, and deploys nothing (needs `PROJECT`, `ENV` and `AIRS_BEARER`) |
 | `HOOK_ROUTES` | `--hook-routes=LIST` | none | [Flow hooks](#flow-hooks): the base paths v3 scans from the environment's hooks, comma-separated, each exactly as the proxy's base path (`/airs-llm`, no `/` at the end) |
 | `HOOK_SETTINGS` | `--hook-settings=JSON` | `{}` | Settings for those routes, a JSON object of names and values |
@@ -204,7 +205,7 @@ Options on the command line override the env file. `KVM_NAME`, `SHAREDFLOW_NAME`
 
 Both examples:
 
-- v3.2: let in only callers with an API key of an app on their API product (`VA-AirsClientKey`), sent as `x-api-key`, `x-goog-api-key` or `Authorization: Bearer`, read in that order. A missing or wrong key gets HTTP 401. The header that carried the key is removed before the call goes on, so the backend never sees it ([SDKs through the LLM example](#sdks-through-the-llm-example) shows where each SDK puts it);
+- v3.2: let in only callers with an API key of an app on their API product (`VA-AirsClientKey`), sent as `x-api-key`, `x-goog-api-key` or `Authorization: Bearer`, read in that order. A missing or wrong key gets HTTP 401. The header that carried the key is removed before the call goes on, so the backend never sees it ([SDKs through the LLM example](#sdks-through-the-llm-example) shows where each SDK puts it). Apigee's Debug view shows these keys until you mask them ([Your callers' keys in Debug](#your-callers-keys-in-debug));
 - set the main settings, each at its default, in `AM-AirsSettings`, in the ProxyEndpoint request PreFlow, so you can see and change them;
 - call the request leg from the TargetEndpoint PreFlow and the reply leg from the ProxyEndpoint response PreFlow;
 - set `io.timeout.millis` to 120000, and check the backend's certificate (`SSLInfo` with `Enforce`).
@@ -237,6 +238,29 @@ Each SDK takes the example's API key where it would send its credential. Each ro
 Three settings fail: the Gen AI SDK's default API version, `v1beta1`, gets HTTP 404 (set `api_version="v1"`); `AnthropicVertex` with a placeholder `access_token` gets HTTP 401, because a lone `Authorization: Bearer` is read as the API key; and the plain Anthropic SDK calls `/v1/messages`, which the example answers with HTTP 404, since it forwards Vertex AI's paths only.
 
 For the MCP example, set `MCP_URL` to the server's base URL and point MCP clients at `https://apigee.example.com/airs-mcp/mcp`: a path suffix that ends in `/mcp` marks the route as MCP. If the server's endpoint isn't at `/mcp`, set `MCP_URL` to its full URL, point clients at `https://apigee.example.com/airs-mcp` with nothing after the base path (Apigee appends the path suffix to `MCP_URL`), and add `<Parameter name="apiFormat">mcp</Parameter>` to both of the example's FlowCallouts.
+
+#### Your callers' keys in Debug
+
+v3 keeps the Prisma AIRS key out of Apigee's Debug view. Your callers' API keys are another matter: anyone who can start a Debug session on a proxy that checks them, or open a recorded one, can read them there. A key arrives in a header, and Apigee's VerifyAPIKey policy then keeps it in flow variables of its own, with the app's secret beside it. The examples' own copy has a `private.` name, which Debug leaves out. For the rest, add their names to the environment's Debug mask, with the same Apigee admin rights as for `deploy.sh`:
+
+```bash
+ORG=your-gcp-project-id; ENV=your-environment
+MASK="https://apigee.googleapis.com/v1/organizations/$ORG/environments/$ENV/debugmask"
+curl -sS -X PATCH "$MASK?updateMask=variables" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)") \
+  -H 'Content-Type: application/json' \
+  --data '{"variables": ["request.header.x-api-key", "request.header.x-goog-api-key", "request.header.authorization",
+    "client_id", "apigee.client_id", "verifyapikey.VA-AirsClientKey.client_id", "verifyapikey.VA-AirsClientKey.client_secret"]}'
+```
+
+The call adds the names to the mask and leaves its other entries as they are; running it again changes nothing. It answers with the whole mask: check that the seven names are in it. Then wait five minutes. Until they are up, a new Debug session can still show the values (L29), and so can one that is already running. Afterwards, delete every session that was started before then, and any copy someone downloaded. With these names masked, a Debug session of a model call through the LLM example showed neither the key nor the secret (14 December 2026, L31).
+
+- **In a proxy of your own,** put your VerifyAPIKey policy's name in place of `VA-AirsClientKey`, and add every other variable that holds the key. Take the key from a header: one in the query string also shows inside the URL (`proxy.url`, `request.querystring` and the recorded request line), and we haven't tested masking those.
+- **Test the mask with a key you can throw away.** We found `apigee.client_id` on none of the Google pages we read: it turned up only when a recorded session was searched for the key itself. Make an app for the test, record one call in a test environment, download the session and search it for the key. Then delete the app, the session and the downloaded file.
+- **The mask covers Debug only.** By Google's reference, Apigee Analytics keeps the key of an app's calls as its dimension `client_id`, and the Apigee console and API show an app's key and secret.
+- **Debug shows more than keys:** prompts and replies (about the first 5 KB of each body, L9), and the app developer's e-mail address (`developer.email`, `apigee.developer.email` and `verifyapikey.VA-AirsClientKey.developer.email`). Let only the people who need it start Debug sessions or open recorded ones. These are two permissions, `apigee.tracesessions.create` and `apigee.tracesessions.get`, and a read-only role can hold the second.
+
+With data residency, use your Apigee API host in place of `apigee.googleapis.com`. The access token goes to curl through a file descriptor, not its command line.
 
 ---
 
@@ -345,7 +369,7 @@ V2's `scanTools` is no longer read: tool results are always scanned.
 
 ### The config map
 
-The SharedFlow reads its entries from the environment's config map `airs-config` (`KVM-GetAIRSConfig.xml`). `deploy.sh` creates the map encrypted and writes them.
+The SharedFlow reads its entries from the environment's config map `airs-config` (`KVM-GetAIRSConfig.xml`). `deploy.sh` creates the map, encrypted and with its values masked, and writes them.
 
 | Entry | Value |
 |---|---|
@@ -357,6 +381,12 @@ The SharedFlow reads its entries from the environment's config map `airs-config`
 | `airs_endpoint` | v3.2: the Prisma AIRS host of every proxy that sets no `prismaAirsEndpoint` (`deploy.sh`'s `AIRS_ENDPOINT`). A value v3 doesn't accept as a Prisma AIRS host refuses every such proxy's requests, naming the entry |
 
 Each runtime instance keeps an entry it has read for 300 seconds, so a changed or removed entry can take up to five minutes to reach every request, and a new revision doesn't make it sooner; an entry added where none was is read at once. A missing profile, in API-key mode a missing key, or in bearer mode a missing or malformed token, refuses every request, whatever `failOpen` says. The key and the token are read from the map alone: a proxy's own variable of either name is emptied first.
+
+**Mask values** (v3.2): by default, Apigee's console and API show a map's values in plain text to anyone who may read them, the Prisma AIRS key included. `deploy.sh` creates the map with Apigee's setting **Mask values** on, so both show asterisks instead, and v3 still reads the real values (L32). Apigee masks a whole map or nothing, so the profile and the routes are masked too; Debug shows the profile a call used, in `airs3.profile` (for MCP tool calls, `airs3.toolProfile`).
+
+A map that exists keeps its setting, and a full run of `deploy.sh` tells you when its values show. To mask it, open your environment in the [Apigee console](https://console.cloud.google.com/apigee/environments), then **Key value maps** and the map, turn on **Mask values** and click **Save**. If more people could read the map than should have the key, give v3 a new key afterwards, wait five minutes and revoke the old one.
+
+The setting only hides the values from view. Whoever may change the map can turn it off again, and every proxy in the environment can still read them (**Trust**, under [Operations](#operations)).
 
 ---
 
@@ -705,7 +735,7 @@ v3.1 can authenticate to Prisma AIRS with an OAuth 2.0 token instead of the API 
 ### Turn it on
 
 1. **Make a token** in Strata Cloud Manager: **AI Security > API Applications > Manage** (top right) **> API Keys**, select an API key, then **Generate Token for OAuth 2.0** (a small control, easy to miss). Pick a lifetime from 1 hour to 30 days (24 hours by default) and select **Generate Token**. Copy it now: it is shown once. A Superuser can make tokens; other roles may not.
-2. **Store it** with `deploy.sh`: put `AIRS_BEARER=<token>` and `AIRS_AUTH_MODE=bearer` in the env file and run `./deploy.sh --env-file=.env`. It checks both first, then writes the token (`airs_bearer`), then the mode (`airs_auth_mode`). If the map already held a token, what the run switches to bearer mode (the map's mode, or flow hooks whose `HOOK_SETTINGS` say bearer) comes last, five minutes after the token, so no runtime instance sends the old token in bearer mode. For the token alone, leave `AIRS_TOKEN` empty (see OAuth alone below).
+2. **Store it** with `deploy.sh`: put `AIRS_BEARER=<token>` and `AIRS_AUTH_MODE=bearer` in the env file and run `./deploy.sh --env-file=.env`. It checks both first, then writes the token (`airs_bearer`), then the mode (`airs_auth_mode`). If the map already held a token, what the run switches to bearer mode (the map's mode, or flow hooks whose `HOOK_SETTINGS` say bearer) comes last, five minutes after the token, so no runtime instance sends the old token in bearer mode. On a map whose values are masked, the script can't read the old mode back, so every full run that says bearer and replaces the token waits; [`--bearer-only`](#renewal-by-hand) doesn't. For the token alone, leave `AIRS_TOKEN` empty (see OAuth alone below).
 3. **Or try one proxy first:** leave `AIRS_AUTH_MODE` unset, store the token, and set `prismaAirsAuthMode=bearer` on that proxy's two FlowCallouts. A proxy's setting wins over the config map's.
 
 A first token is read at once. If the map already held a token, wait five minutes after you store the new one before you switch a proxy to bearer mode yourself (step 3), so every runtime instance has it. `deploy.sh` does that wait itself when it switches the map's mode.
@@ -789,7 +819,7 @@ The offline suite runs the SharedFlow's own XML and JavaScript in an emulator of
 node test/run.js --v3
 ```
 
-The last line reads `v3: <n> pass, 0 fail` (1011 cases in v3.2; `node test/run.js --v3 --auth=bearer` runs 971 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
+The last line reads `v3: <n> pass, 0 fail` (1016 cases in v3.2; `node test/run.js --v3 --auth=bearer` runs 976 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
 
 ---
 
@@ -824,6 +854,7 @@ The last line reads `v3: <n> pass, 0 fail` (1011 cases in v3.2; `node test/run.j
 - **Claude Code** gets no special handling: no header or body marker skips a scan, and its `<system-reminder>` text is scanned as sent. A short session through v3 worked, and the one reminder block it sent passed the lab's profile. Each request carries the whole conversation, so a longer session passes the 100,000-character default, and with the default every request from then on is refused. Set `truncationFailClosed=false` on its proxy ([The size limit](#the-size-limit)). Through such a proxy, a session that read 12 files of natural prose passed the limit on its 10th of 14 calls and worked; each of the last 5 calls was scanned by its newest 100,000 characters only (VERIFICATION.md).
 - **A refusal on the request leg ends the call:** the model is never called, and the reply leg doesn't run.
 - **The config map is cached** for 300 seconds.
+- **Apigee's Debug view shows prompts, replies and your callers' API keys** to anyone who can start a session or open a recorded one. Mask the keys ([Your callers' keys in Debug](#your-callers-keys-in-debug)), and keep both rights to the people who need them.
 - **Prisma AIRS keys are bound to a region.** A key works only against its own region's host. A wrong key gets HTTP 403 from Prisma AIRS (L10), which v3 treats as a scanner failure; what another region's host answers wasn't measured.
 - **Settings and placement belong to the proxy.** A setting that lets content pass, or a proxy that calls v3 on one leg only, opens a skip for every caller of that proxy. A `type` that names the wrong leg is refused, but a FlowCallout left out entirely can't be noticed by v3.
 
@@ -860,7 +891,7 @@ The last line reads `v3: <n> pass, 0 fail` (1011 cases in v3.2; `node test/run.j
 | The LLM example answers HTTP 500, `GoogleTokenGenerationFailure` | Apigee's service agent can't mint tokens for the service account: add the `roles/iam.serviceAccountTokenCreator` binding |
 | No log lines | The SharedFlow's service account lacks `roles/logging.logWriter` |
 
-In Debug, the `airs3.*` variables show each step's work: `airs3.format`, `airs3.route`, `airs3.stream`, `airs3.outcome`, `airs3.detections`, `airs3.refuseMsg`, `airs3.logNote` and `airs3.logLine`. The key never shows.
+In Debug, the `airs3.*` variables show each step's work: `airs3.format`, `airs3.route`, `airs3.stream`, `airs3.outcome`, `airs3.detections`, `airs3.refuseMsg`, `airs3.logNote` and `airs3.logLine`. The Prisma AIRS key never shows; your callers' keys do, until you mask them ([Your callers' keys in Debug](#your-callers-keys-in-debug)).
 
 ---
 
@@ -898,7 +929,7 @@ The steps of [`sharedflows/default.xml`](PANW-AIRS/sharedflowbundle/sharedflows/
 | 18 | `RF-Airs3Block` | A refusal is ready | Returns it, with the `x-airs-*` headers |
 | 19 | `RF-Airs3Backstop` | A refusal was needed, but its writer didn't finish | HTTP 503, plain JSON |
 
-Every JavaScript step runs with a `timeLimit` and `continueOnError=true`, and sets its done flag, `airs3.done<Step>`, as its last statement. Later steps check the flags they depend on. A step that ran out of time or failed leaves its flag false, and the leg is refused in the client's format, or with the plain HTTP 503 above if the refusal writer itself failed, never with Apigee's bare HTTP 500 (L2). The log-line step is the exception: no step checks its flag, so if it fails the leg goes on without its line. Phase 3's steps need no refusal: one that doesn't finish leaves the leg as it would be without its setting. A retry step that doesn't finish makes no second try, a breaker step reads or changes nothing, and a cache step makes no hit and writes nothing, so every slot makes its call.
+Every JavaScript step runs with a `timeLimit` and `continueOnError=true`. Ten of the 30 set a done flag, `airs3.done<Step>`, as their last statement: `JS-Airs3Init`, `JS-Airs3Detect`, `JS-Airs3Read`, `JS-Airs3CacheKeys`, `JS-Airs3Verdict`, `JS-Airs3Mask`, `JS-Airs3Destream`, `JS-Airs3Restream`, `JS-Airs3Respond` and `JS-Airs3LogLine` (`airs3.doneLog`). Later steps check the flags they depend on. One of these that ran out of time or failed leaves its flag false, and the leg is refused in the client's format, or with the plain HTTP 503 above if the refusal writer itself failed, never with Apigee's bare HTTP 500 (L2). Two of the ten are exceptions. No step checks the log line's flag, so if that step fails the leg goes on without its own line (on the reply leg, the request leg's line is written again); and without the cache keys the leg is scanned as if the cache were off. The other 20 need no flag and no refusal: a retry step that doesn't finish makes no second try, a breaker step reads or changes nothing, and a cache step makes no hit and writes nothing, so every slot makes its call. When a slot's own step doesn't finish, the slots after it run anyway: an extra scan, never a missed one.
 
 **Variables:**
 

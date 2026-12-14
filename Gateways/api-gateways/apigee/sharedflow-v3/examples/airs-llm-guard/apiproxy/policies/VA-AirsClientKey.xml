@@ -3,5 +3,5 @@
      developer and an app, and saves the key). Without it the proxy would hand anyone the service account's access. -->
 <VerifyAPIKey continueOnError="false" enabled="true" name="VA-AirsClientKey">
   <DisplayName>VA-AirsClientKey</DisplayName>
-  <APIKey ref="airsExample.clientKey"/>
+  <APIKey ref="private.airsExample_clientKey"/>
 </VerifyAPIKey>

@@ -20,7 +20,7 @@ Prisma AIRS scanning for AI traffic through Apigee X: LLM APIs (Gemini and Claud
 
 ## V2 and V1: the Prisma AIRS key in Apigee Debug (A25)
 
-V2 and V1 both show the Prisma AIRS key in clear text in Apigee's Debug view, to anyone who can start a Debug session on a proxy that uses them, and so does any Debug data they download (measured on each). Neither gets a fix. v3 holds the key only in `private.` variables, which Debug doesn't show (measured).
+V2 and V1 both show the Prisma AIRS key in clear text in Apigee's Debug view, to anyone who can start a Debug session on a proxy that uses them or open a recorded one, and so does any Debug data they download (measured on each). Neither gets a fix. v3 holds the key only in `private.` variables, which Debug doesn't show (measured).
 
 - **V2** reads the key into the flow variable `airs.token` and sends it as the header `x-pan-token` on the ServiceCallout message `airsScanRequest`. The Cloud Run pipeline in this repository's `Google/cloudrun/flow/` deploys the SharedFlow as it was before V2, which holds the key under the same names.
 - **V1**, the single-bundle proxy in `Google/apigee/` (copied by the Cloud Run pipeline in `Google/cloudrun/proxy/`), reads the key into a `private.` variable, which Debug hides, but sets it as the header `X-Pan-Token` on the messages `airs.request` and `airs.scan.response.request`, whose names don't start with `private.`. Debug shows it there, once for the prompt's scan and once for the reply's.
@@ -54,13 +54,13 @@ Until you move to v3, in each environment that runs V2 or V1:
    ```
 
    With data residency, use your Apigee API host in place of `apigee.googleapis.com`. The access token goes to curl through a file descriptor, not its command line.
-2. **Rotate the key** once the mask is in effect. A Debug session started before the change can still show values, so let any such session end first. Then issue a new Prisma AIRS API key in Strata Cloud Manager and put it where your version reads it:
+2. **Rotate the key** once the mask is in effect. A Debug session started before that can still show values, so let any such session end first (10 minutes at most). Also turn on **Mask values** for the config map, in the [Apigee console](https://console.cloud.google.com/apigee/environments) under your environment's **Key value maps**: until you do, the console and the API show the map's values to anyone who may read its entries. Your proxies read the real values either way. Then issue a new Prisma AIRS API key in Strata Cloud Manager and put it where your version reads it:
    - **V2:** the entry `airs_token` of the config map `airs-config` (unless you renamed it).
    - **V1:** the entry of the config map `private` that the `KVM-GetConfig` policy in your deployed revision names: `prisma.airs.token`, or `airs.token` in copies from before 11 March 2026 and in this repository's `vertex-simple.zip`. Change the entry yourself, not with V1's `deploy.sh`: that script now writes `airs.token`, while the proxy it deploys reads `prisma.airs.token`.
    - **A Cloud Run pipeline in `Google/cloudrun/`:** a new version of the Secret Manager secret `airs-api-token`. Then run the pipeline again, or both if you use both: they share this secret. Don't write the config map yourself: each run overwrites it with that secret, so a later run would bring the old key back. A run also deploys the pipeline's bundles again, over any change made only in Apigee.
 
-   Wait 5 minutes, the time each version caches the map, so that every request uses the new key. Then revoke the old key, and delete the Debug sessions recorded before the mask.
-3. **Limit who can start Debug sessions** to the people who need them.
+   Wait 5 minutes, the time each version caches the map, so that every request uses the new key. Then revoke the old key, and delete every Debug session started before the mask was in effect, and any copy someone downloaded.
+3. **Limit who can start Debug sessions, and who can open recorded ones,** to the people who need them. These are two permissions, `apigee.tracesessions.create` and `apigee.tracesessions.get`, and a read-only role can hold the second.
 4. **Move to v3.** From V2, read [MIGRATION.md](sharedflow-v3/MIGRATION.md) first: v3 keeps V2's SharedFlow name and FlowCallout parameters, but its defaults are stricter and some answers change. From V1, start with [v3's README](sharedflow-v3/README.md): v3 replaces V1's proxy with the `PANW-AIRS` SharedFlow and example proxies. If a Cloud Run pipeline deployed your version, disable its Cloud Build trigger before you move: a later run would deploy the old bundles again, and `flow/`'s SharedFlow has the same name as v3's, `PANW-AIRS`.
 
 ## V2 and V1: their proxies don't check who is calling

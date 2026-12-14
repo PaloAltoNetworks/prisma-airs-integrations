@@ -2,7 +2,7 @@
 
 > **Superseded by [v3](../../Gateways/api-gateways/apigee/sharedflow-v3/), and frozen: V1's code gets no more changes, not even security fixes.** This page describes V1, the single-bundle proxy, and hasn't been corrected. [v3's MIGRATION](../../Gateways/api-gateways/apigee/sharedflow-v3/MIGRATION.md#the-findings-a01-to-a39) lists V1's defects: its `deploy.sh` creates the config map without the encrypted flag (Apigee most likely encrypts it anyway) and passes the API key on the command line, where the process list and the shell history can show it (A35); its masking writes the whole masked text into every text part (A34); without an `X-Session-ID` header, every request most likely becomes its own session (A33); and `vertex-simple.zip` doesn't match the `apiproxy/` source (A37).
 >
-> **Security (A25):** V1 shows the Prisma AIRS key in Apigee's Debug view. Until you move to v3, mask it in Debug, rotate the key and limit who can start Debug sessions: [what to do](../../Gateways/api-gateways/apigee/README.md#v2-and-v1-the-prisma-airs-key-in-apigee-debug-a25).
+> **Security (A25):** V1 shows the Prisma AIRS key in Apigee's Debug view. Until you move to v3, mask it in Debug, rotate the key and limit who can start or open Debug sessions: [what to do](../../Gateways/api-gateways/apigee/README.md#v2-and-v1-the-prisma-airs-key-in-apigee-debug-a25).
 >
 > **Security (callers):** V1's proxy doesn't check who is calling, so anyone who can reach it can call Vertex AI with its service account: [what to do](../../Gateways/api-gateways/apigee/README.md#v2-and-v1-their-proxies-dont-check-who-is-calling).
 

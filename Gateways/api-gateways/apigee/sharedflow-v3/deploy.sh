@@ -56,7 +56,8 @@ Optional:
                                   1 to 4,096 printable ASCII characters with no spaces, as v3 requires. If the map already
                                   held a token, what this run switches to bearer mode (airs_auth_mode, or flow hooks whose
                                   HOOK_SETTINGS say bearer) comes last, 310 s after the token, so no runtime instance sends
-                                  the old token in bearer mode
+                                  the old token in bearer mode. On a map whose values are masked, the script can't read the
+                                  old mode back, so what says bearer then always comes last
   --bearer-only                   renewal by hand: writes only airs_bearer to the existing config map and deploys nothing
                                   (needs PROJECT, ENV and AIRS_BEARER). The runtime uses it within about five minutes
   HOOK_ROUTES / --hook-routes=LIST   flow hooks: the base paths v3 scans from the environment's pre-target and post-target
@@ -208,7 +209,8 @@ status_of() { refresh; curl -sS -o /dev/null -w "%{http_code}" -H @"$AUTH_HDR" "
 lower_trim() { trim "$1" | tr '[:upper:]' '[:lower:]'; }
 # A settings JSON object's prismaAirsAuthMode, trimmed and lowercased as v3 reads it, or nothing.
 settings_mode() { local v; v="$(printf '%s' "$1" | jq -r '(.prismaAirsAuthMode // "") | tostring' 2>/dev/null || true)"; lower_trim "$v"; }
-# An entry's value, or nothing if it isn't there: only for entries that hold no secret (airs_auth_mode, airs_hook).
+# An entry's value, or nothing if it isn't there: only for entries that hold no secret (airs_auth_mode, airs_hook). A map
+# whose values are masked answers with asterisks instead (v3.2), so nothing read here may be written back.
 entry_value() {
   local resp
   resp="$(api GET "$1/entries/$2")"
@@ -233,13 +235,21 @@ renew_bearer() {
 }
 setup_kvm() {
   step "Config map $KVM_NAME in environment $ENV"
-  local kvm="/organizations/$ORG/environments/$ENV/keyvaluemaps/$KVM_NAME" resp code
-  if [[ "$(status_of "$kvm")" == "200" ]]; then
-    ok "it exists"
+  local kvm="/organizations/$ORG/environments/$ENV/keyvaluemaps/$KVM_NAME" resp code got masked
+  # v3.2: a new map masks its values, so the Apigee console and API show asterisks for the key and the token. v3 still reads
+  # the real values. A map that exists keeps its setting, since something of yours may read its entries through the API.
+  resp="$(api GET "$kvm")"; got="${resp##*$'\n'}"
+  if [[ "$got" == "200" ]]; then
+    masked="$(printf '%s' "${resp%$'\n'*}" | jq -r 'if type == "object" then .maskedValues // false else empty end' 2>/dev/null || true)"
+    case "$masked" in
+      true)  ok "it exists, its values masked" ;;
+      false) ok "it exists. The Apigee console and API show its values, secrets included, to anyone who may read them: turn on Mask values (README, The config map)" ;;
+      *)     ok "it exists. Its Mask values setting couldn't be read: check it in the Apigee console (README, The config map)" ;;
+    esac
   else
-    resp="$(api POST "/organizations/$ORG/environments/$ENV/keyvaluemaps" "$(jq -n --arg n "$KVM_NAME" '{name:$n, encrypted:true}')")"
-    code="${resp##*$'\n'}"; [[ "$code" =~ ^20[01]$ ]] || die "creating it: HTTP $code"
-    ok "created, encrypted"
+    resp="$(api POST "/organizations/$ORG/environments/$ENV/keyvaluemaps" "$(jq -n --arg n "$KVM_NAME" '{name:$n, encrypted:true, maskedValues:true}')")"
+    code="${resp##*$'\n'}"; [[ "$code" =~ ^20[01]$ ]] || die "reading it: HTTP $got; creating it: HTTP $code"
+    ok "created, encrypted, its values masked"
   fi
   [[ -n "$AIRS_TOKEN" ]] && put_entry "$kvm" airs_token "$AIRS_TOKEN"
   put_entry "$kvm" airs_profile "$AIRS_PROFILE"
@@ -247,7 +257,9 @@ setup_kvm() {
   # already in the map reaches each runtime instance only when its 300 s cache of the old one runs out, while a mode can be
   # read sooner (VERIFICATION.md, L24): switching to bearer then would send the old token for up to five minutes. So what
   # this run switches to bearer mode, the map's airs_auth_mode or flow hooks whose settings say bearer, comes last, 310 s
-  # after the token, once the SharedFlow and the examples are deployed. Any answer but 404 counts as a token there.
+  # after the token, once the SharedFlow and the examples are deployed. Any answer but 404 counts as a token there. On a
+  # masked map the mode and the hooks can't be read back, so they count as not bearer yet, and a bearer run that replaces a
+  # token always waits.
   if [[ -n "$AIRS_BEARER" ]]; then
     local had_token mode_now hooks_now
     had_token="$(status_of "$kvm/entries/airs_bearer")" || die "reading entry airs_bearer: no answer"
@@ -262,7 +274,7 @@ setup_kvm() {
       if [[ -n "$MODE_LATER$HOOKS_LATER" ]]; then
         local what="${MODE_LATER:+airs_auth_mode}"; [[ -n "$HOOKS_LATER" ]] && what="${what:+$what, }the flow hooks"
         MODE_AT=$(( $(date +%s) + 310 ))
-        ok "the map already held a token: bearer mode starts last ($what), once every runtime instance has the new token"
+        ok "the map already held a token: the bearer settings are written last ($what), once every runtime instance has the new token"
       fi
     fi
   fi
@@ -275,7 +287,7 @@ write_last() {
   step "Bearer mode, after the new token"
   local now; now="$(date +%s)"
   if (( MODE_AT > now )); then
-    echo "  waiting $(( MODE_AT - now )) s, so every runtime instance has the new token before bearer mode starts"
+    echo "  waiting $(( MODE_AT - now )) s, so every runtime instance has the new token before the bearer settings are written"
     sleep "$(( MODE_AT - now ))"
   fi
   if [[ -n "$MODE_LATER" ]]; then put_entry "/organizations/$ORG/environments/$ENV/keyvaluemaps/$KVM_NAME" airs_auth_mode "$AIRS_AUTH_MODE"; fi
