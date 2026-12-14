@@ -60,7 +60,7 @@
     var clear = ['outcome', 'detections', 'category', 'scanId', 'aiStatus', 'maskedText', 'masked', 'blockBody', 'blockType', 'blockCode',
                  'blockReason', 'blockKind', 'blockReady', 'needDestream', 'needRestream', 'scanBody', 'scanChars', 'segments', 'route',
                  'logNote', 'readNote', 'breakerState', 'breakerHalf', 'breakerWrite', 'breakerNew', 'breakerTtl', 'skipLeg', 'quiet', 'hook',
-                 'hookApiFormat'];
+                 'hookApiFormat', 'hookUnknown', 'blockMessage'];
     for (var c = 0; c < clear.length; c++) { AIRS3.set(clear[c], ''); }
     AIRS3.set('refuse', 'none');
     AIRS3.set('refuseMsg', '');
@@ -75,7 +75,10 @@
     // hook), and no proxy's own variable, such as type, is ever written. Any other value is not v3's, and is left alone.
     var hmv = context.getVariable('hookMode'), hm = hmv === null || hmv === undefined ? '' : String(hmv).replace(/^\s+|\s+$/g, '');
     var hookMode = hm === 'request' || hm === 'response', onReplyNow = raw('response.status.code') !== null;
-    if (hookMode) { context.setVariable('hookMode', ''); }
+    // v3.2: the hook SharedFlows deploy.sh writes run only for the listed base paths (a Condition on their FlowCallout) and
+    // say so with hookGate=routes; for them an unreadable airs_hook refuses instead of passing unscanned.
+    var hgv = context.getVariable('hookGate'), gated = hookMode && String(hgv === null || hgv === undefined ? '' : hgv).replace(/^\s+|\s+$/g, '') === 'routes';
+    if (hookMode) { context.setVariable('hookMode', ''); if (hgv !== null && hgv !== undefined && hgv !== '') { context.setVariable('hookGate', ''); } }
     var prior = AIRS3.get(onReplyNow ? 'scannedResponse' : 'scannedRequest');
     AIRS3.set('hook', hookMode ? 'true' : 'false');
     function skip(quiet, note) {
@@ -88,12 +91,18 @@
     }
     if (hookMode) {
         var hc = AIRS3.parse(raw('airs3.kvmHook'));
-        if (!AIRS3.isObject(hc) || !AIRS3.isArray(hc.routes)) { return skip(false, 'hook mode: the config map has no readable airs_hook entry, so nothing was scanned'); }
-        if (hc.routes.indexOf(AIRS3.str('proxy.basepath')) === -1) { return skip(true, ''); }
+        var readable = AIRS3.isObject(hc) && AIRS3.isArray(hc.routes);
+        if (!readable && !gated) { return skip(false, 'hook mode: the config map has no readable airs_hook entry, so nothing was scanned'); }
+        if (readable && hc.routes.indexOf(AIRS3.str('proxy.basepath')) === -1) { return skip(true, ''); }
         if (prior !== '') { return skip(false, 'already scanned on this leg by the proxy\'s FlowCallout'); }
+        if (!readable) { problems.push('the config map entry airs_hook'); hc = {}; }
         // settings must be a JSON object, read as strictly as a proxy's settings are (A39): anything else refuses, naming it.
         if (hc.settings !== undefined && hc.settings !== null && !AIRS3.isObject(hc.settings)) { problems.push('settings (config map entry airs_hook)'); }
         hookSettings = AIRS3.isObject(hc.settings) ? hc.settings : {};
+        // v3.2: a name v3 doesn't know (a misspelt setting) takes no part; it is logged so the mistake shows.
+        var unknown = [];
+        for (var hk in hookSettings) { if (Object.prototype.hasOwnProperty.call(hookSettings, hk) && SETTINGS[hk] !== 1 && hk !== 'apiFormat') { unknown.push(hk); } }
+        if (unknown.length) { AIRS3.set('hookUnknown', unknown.slice(0, 5).join(',').slice(0, 200)); }
         if (hookSettings.apiFormat !== undefined && hookSettings.apiFormat !== null) {
             if (typeof hookSettings.apiFormat === 'string') { AIRS3.set('hookApiFormat', hookSettings.apiFormat); } else { problems.push('apiFormat'); }
         }
@@ -182,16 +191,20 @@
     var app = raw('appName') || 'Gateway';
     if (!/^[A-Za-z0-9._\- ]{1,64}$/.test(app)) { problems.push('appName'); app = 'Gateway'; }
     AIRS3.set('appName', app);
-    var agentId = raw('agentId') || raw('request.header.X-Agent-ID') || raw('request.header.x-claude-code-agent-id') || '';
-    AIRS3.set('agentId', agentId.length <= 100 ? agentId : '');
-    AIRS3.set('agentVersion', (raw('agentVersion') || '').slice(0, 100));
+    // v3.2: at most 100 UTF-8 bytes each (Prisma AIRS's limit); a header is read back as UTF-8 (AIRS3.header).
+    var agentId = raw('agentId') || AIRS3.header('request.header.X-Agent-ID') || AIRS3.header('request.header.x-claude-code-agent-id') || '';
+    AIRS3.set('agentId', AIRS3.metaText(agentId));
+    AIRS3.set('agentVersion', AIRS3.cutBytes(raw('agentVersion') || '', AIRS3.META_BYTES));
     var desc = raw('airsDescriptions');
     if (desc !== null && !AIRS3.isObject(AIRS3.parse(desc))) { problems.push('airsDescriptions'); }
     AIRS3.set('descriptions', desc || '');
 
-    // The endpoint: one of Prisma AIRS's regional API hosts.
-    var ep = (raw('prismaAirsEndpoint') || 'service.api.aisecurity.paloaltonetworks.com').toLowerCase();
-    if (!/^service(-[a-z]{2})?\.api\.aisecurity\.paloaltonetworks\.com$/.test(ep)) { problems.push('prismaAirsEndpoint'); ep = 'service.api.aisecurity.paloaltonetworks.com'; }
+    // The endpoint: one of Prisma AIRS's API hosts, a two-letter region (service-de, ...) or FedRAMP Moderate (service-frmod),
+    // from the proxy's prismaAirsEndpoint, else the config map's airs_endpoint (v3.2), else the US host. Any other host is a
+    // setting problem, so the credential can never be sent anywhere else.
+    var epVar = raw('prismaAirsEndpoint') !== null ? 'prismaAirsEndpoint' : (raw('airs3.kvmEndpoint') !== null ? 'the config map entry airs_endpoint' : '');
+    var ep = (raw('prismaAirsEndpoint') || raw('airs3.kvmEndpoint') || 'service.api.aisecurity.paloaltonetworks.com').toLowerCase();
+    if (!AIRS3.AIRS_HOST.test(ep)) { problems.push(epVar || 'prismaAirsEndpoint'); ep = 'service.api.aisecurity.paloaltonetworks.com'; }
     AIRS3.set('endpoint', ep);
 
     // The profile: the proxy's currentProfile, else the config map's; tool events may use their own.

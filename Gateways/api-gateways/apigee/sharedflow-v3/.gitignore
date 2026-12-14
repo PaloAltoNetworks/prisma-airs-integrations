@@ -1,3 +1,6 @@
 # The folder's .gitignore leaves out every *.json file, to keep service account keys out of the repository. The
 # unit suite's recorded Prisma AIRS replies are JSON, so only they are put back in.
 !/test/fixtures/airs/*.json
+# v3.2: the examples' API key file that deploy.sh writes (EXAMPLE_KEY_FILE) holds a live key, so it is never committed.
+/airs-example-client.hdr
+*.hdr

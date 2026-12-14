@@ -1,8 +1,8 @@
 # Moving from V2 to v3
 
-V2 is the `PANW-AIRS` SharedFlow in [`../sharedflow/`](../sharedflow/), added by pull request #57. v3 replaces it under the same name. It keeps V2's FlowCallout parameters and setting names, so existing proxies keep calling it, but its defaults are stricter, some answers change, and streaming routes need the request leg in a new place.
+V2 is the `PANW-AIRS` SharedFlow in [`../sharedflow/`](../sharedflow/), added by pull request #57. v3 replaces it under the same name. V2 is frozen: its code gets no more changes, not even security fixes ([CHANGELOG.md](../CHANGELOG.md)). It keeps V2's FlowCallout parameters and setting names, so existing proxies keep calling it, but its defaults are stricter, some answers change, and streaming routes need the request leg in a new place.
 
-This note lists what stays, what changes and what to do. Its last section defines the findings A01 to A39 that [README.md](README.md), [VERIFICATION.md](VERIFICATION.md) and the unit tests cite.
+This note lists what stays, what changes and what to do, then what changes from v3 to v3.1 and from v3.1 to v3.2. Its last section defines the findings A01 to A39 that [README.md](README.md), [VERIFICATION.md](VERIFICATION.md) and the unit tests cite.
 
 ---
 
@@ -160,7 +160,7 @@ v3 holds the key only in `private.airs3_token` and sends it on the message `priv
 
 ## Upgrading
 
-**In place.** Run v3's `deploy.sh` against the environment that runs V2. With the default names, it writes the entries of the same config map, `airs-config`, and deploys v3 as a new revision of `PANW-AIRS`. Every proxy whose FlowCallout names `PANW-AIRS` then calls v3. It also deploys the LLM example proxy, `airs-llm-guard`, unless you set `EXAMPLES=none`. V2's revision stays in the organization: to roll back, deploy that revision again ([V2's README](../sharedflow/README.md) shows the call).
+**In place.** Run v3's `deploy.sh` against the environment that runs V2. If this repository's Cloud Run pipeline in `Google/cloudrun/flow/` deployed your SharedFlow, disable its Cloud Build trigger first: a later run would deploy the old SharedFlow over v3, under the same name. With the default names, it writes the entries of the same config map, `airs-config`, and deploys v3 as a new revision of `PANW-AIRS`. Every proxy whose FlowCallout names `PANW-AIRS` then calls v3. It also deploys the LLM example proxy, `airs-llm-guard`, unless you set `EXAMPLES=none`. v3.2's `deploy.sh` then also creates, in the organization, an API product (`airs-examples`), a developer (`airs-examples@example.com`) and an app (`airs-examples-app`) for the examples' callers, and saves the app's key to `./airs-example-client.hdr`; `EXAMPLES=none` leaves all of them out. V2's revision stays in the organization: to roll back, deploy that revision again ([V2's README](../sharedflow/README.md) shows the call).
 
 **Side by side.** To try v3 first, deploy it under another name, such as `SHAREDFLOW_NAME=PANW-AIRS-v3`. The example proxies follow the name; point a test proxy's FlowCallouts at it too. Both versions read the same config map unless you set `KVM_NAME`, and `deploy.sh` rewrites both of its entries, so V2 then scans with the key and profile in v3's env file.
 
@@ -170,7 +170,7 @@ v3 holds the key only in `private.airs3_token` and sends it on the message `priv
 - The SharedFlow is deployed with the service account in `SA` too, not only the example proxy.
 - It reads an env file only when you name one with `--env-file`: a `.env` next to the script isn't loaded on its own.
 - `APIGEE_HOST` (`--host`) replaces `HOSTNAME` (`--hostname`), and `EXAMPLES=none` replaces `SKIP_SYNC=1` (`--skip-sync`).
-- It deploys the example `airs-llm-guard`, at `/airs-llm`, instead of `vertex-airs-sync`. It leaves V2's example proxy as it is. That proxy calls `PANW-AIRS` from its ProxyEndpoint. For the `generateContent` calls it is meant for, which don't stream, it needs no move; a streaming call through it fails closed. It sets none of v3's settings.
+- It deploys the example `airs-llm-guard`, at `/airs-llm`, instead of `vertex-airs-sync`. It leaves V2's example proxy deployed, as it is, still open to anyone who can reach it: undeploy it, or add a check of your own ([what to do](../README.md#v2-and-v1-their-proxies-dont-check-who-is-calling)). If you keep it: it calls `PANW-AIRS` from its ProxyEndpoint, and for the `generateContent` calls it is meant for, which don't stream, its FlowCallouts can stay there; a streaming call through it fails closed. It sets none of v3's settings.
 
 **V2's experimental stream proxy** (`experimental/vertex-airs-stream`) is retired in this release and stays in the repository's history. If you still run a copy, don't run it against v3: it reads the key from the variable `airs.token`, which v3 no longer sets, so it would scan with no key, and since it blocks only on an exact `block`, every stream would pass (A36).
 
@@ -182,6 +182,38 @@ Nothing to change. In API-key mode, the default, v3.1 sends Prisma AIRS the same
 
 - **New, optional:** an OAuth 2.0 token in place of the API key ([OAuth 2.0 tokens](README.md#oauth-20-tokens)): the setting `prismaAirsAuthMode`, the config map entries `airs_bearer` and `airs_auth_mode`, and in `deploy.sh` `AIRS_AUTH_MODE`, `AIRS_BEARER` and `--bearer-only`.
 - **Seen in API-key mode too:** each log line gains `auth`. The key is read only from the config map, as the README already said: v3.1 empties `private.airs3_token` before it reads the map, so a proxy's own variable of that name is never sent. The bundle has 87 policies, 8 more than v3.
+
+---
+
+## v3.1 to v3.2
+
+**If you deployed the LLM example from v3.0 or v3.1, which their `deploy.sh` does by default, redeploy it with v3.2's `deploy.sh`, or undeploy `airs-llm-guard`.** Until then, anyone who can reach it can call Vertex AI with the deployment's service account, on any path. Upgrading with `EXAMPLES=none`, or importing only the SharedFlow, leaves it as it was.
+
+Most of the rest needs nothing from you. Four things can change what you see:
+
+- **The example proxies verify an API key.** Callers of `airs-llm-guard` or `airs-mcp-guard` deployed by v3.2's `deploy.sh` need the key it saves in `EXAMPLE_KEY_FILE` (or one from the API product it creates). The LLM example also forwards only `POST` model calls in its own project: anything else gets HTTP 404.
+- **A non-ASCII `x-user-id` or model name no longer refuses a request.** v3.1 sent them to Prisma AIRS at up to 100 characters, which can be more than 100 bytes, Prisma AIRS's limit. It answered HTTP 400, so those requests were refused (or with `onScanError=allow`, passed unscanned). v3.2 counts bytes: a user id over the limit is left out, a model name is cut to it, and agent ids are held to it too.
+- **Flow hooks deployed with v3.2's `deploy.sh` refuse a listed route when `airs_hook` can't be read,** where v3.1 passed it unscanned, and unlisted proxies no longer enter v3 at all. Run `deploy.sh` again with your `HOOK_ROUTES` to get the new hook SharedFlows. The routes then sit in two places, `airs_hook` and the hook SharedFlows' condition, both written from `HOOK_ROUTES`: change them by rerunning `deploy.sh`, since a route added to `airs_hook` alone never reaches v3.
+- **`deploy.sh` refuses `AIRS_PROFILE=your-airs-profile`,** `example.env`'s placeholder.
+
+The changes, by the review's finding (11 December 2026; the unit cases carry `V32-` and the finding's letter and number, and those of a second review of v3.2 itself, the same day, `V32G-`):
+
+| Finding | What v3.1 did | What v3.2 does |
+|---|---|---|
+| P1 | The LLM example took no client credential and forwarded any path to Vertex AI with the service account's token, so anyone who could reach it could call models and read or delete Vertex AI resources | Both examples verify an API key (`deploy.sh` creates the product, developer and app); the LLM example forwards only model calls in its own project; both check the backend's certificate. The README recommends a role with only `aiplatform.endpoints.predict` |
+| C1 | `app_user` and `ai_model` held to 100 characters, while Prisma AIRS counts 100 bytes: an AIRS 400, then refused (or passed unscanned with `onScanError=allow`). Apigee hands headers over as ISO-8859-1, so a UTF-8 header grew on the way | Held to 100 UTF-8 bytes (agent ids too); headers read back as UTF-8; a 400 that names one of the scan request's own fields is a scanner failure that neither `onScanError=allow` nor `failOpen=true` passes, logged as `failed_open` in monitor mode, and, like every 400, it never counts toward the circuit breaker |
+| Size | `maxScanChars` up to 2,097,152 characters, which Prisma AIRS refuses for multi-byte text | Each field also within 2,097,152 UTF-8 bytes |
+| D1 | Responses API `program_output` (programmatic tool calling) dropped, on both legs | Its `result` scanned as tool text; no output item is dropped whole |
+| D2 | A generated image's base64 (`image_generation_call.result`) scanned as text, so the reply was withheld for size | Left out as bytes; an SVG read as text |
+| D7 | Office files sent inline taken for text (their media type contains "xml") | Media types judged on the whole subtype: Office files are binary; JSON, XML, YAML and CSV types with an `x-` prefix, JSON Lines and XML DTDs stay text |
+| D3 | Anthropic's `mcp_tool_listing` (the MCP connector's tool list) read as assistant text, not scanned by default | Scanned as tool text |
+| C2 | Streaming turned off only for `"stream": true` and `alt=sse` as written | Any stream value a lenient server reads as true; `$alt`, `%24alt` and encoded values |
+| C4 | A duplicate key written with a `\u` escape not counted | Counted, so the body is refused |
+| P2 | On a proxy in Apigee's LLM mode, a refusal reached the client as "Raising fault" | `airs3.blockMessage`, and the example's FaultRule with `<LLMResponse>` |
+| P3 | Flow hooks ran part of v3 on every proxy in the environment; an unreadable `airs_hook` passed listed routes | Hook FlowCallouts conditioned on the routes, with `hookGate=routes`; an unreadable `airs_hook` refuses them |
+| X4, X1 | The FedRAMP Moderate host refused; the region set on each proxy only | Every host pan.dev lists; the config map entry `airs_endpoint` (`AIRS_ENDPOINT` in `deploy.sh`) |
+| P4, P5 | `deploy.sh` put gcloud's access token on curl's command line, and always called the global Apigee API | The token in a file only you can read; `APIGEE_API_HOST` for data residency |
+| X5 | A misspelt name in `airs_hook`'s settings silently ignored | Logged as `settings_unknown` |
 
 ---
 
@@ -217,7 +249,7 @@ The measurement ids in brackets, such as L1, are defined in [VERIFICATION.md](VE
 | A22 | Masking wrote Prisma AIRS's masked text into one field, not always the scanned one. With several text blocks, later blocks reached the model unmasked. A request ending in a tool result had the user's message overwritten and the tool result sent unmasked. With `n=2` the masked text landed in the first choice while the scanned last choice went out unmasked. Tool-call arguments were never masked. V2 still recorded the mask as applied | Masking only where the masked copy can be written back exactly, each field getting its own stretch of it. Otherwise the content is blocked |
 | A23 | A non-streamed Gemini reply containing "data:" was read as an event stream. A reply on one line was scanned but never masked: it went out unchanged, with the mask recorded as applied. On Vertex AI, whose replies span many lines, V2 found no events and didn't scan the reply at all, as in A07 | A stream is recognised by its Content-Type only. A JSON reply is masked exactly, or blocked |
 | A24 | MCP tool-input masking was detected but never applied, so the tool server got the sensitive arguments | MCP text is never rewritten: arguments Prisma AIRS asks to mask are refused with `-32001`, and results it asks to mask are withheld |
-| A25 | The Prisma AIRS key was read into an ordinary flow variable, `airs.token`, which Apigee's Debug view shows in clear text. The `x-pan-token` header was set on a message with a plain name, which Debug shows too | The key is held only in `private.airs3_token`, and the scan request is the message `private.airs3_scan`. Measured live, the key appeared nowhere in Debug. Rotate the key after upgrading |
+| A25 | The Prisma AIRS key was read into an ordinary flow variable, `airs.token`, which Apigee's Debug view shows in clear text. The `x-pan-token` header was set on a message with a plain name, which Debug shows too | The key is held only in `private.airs3_token`, and the scan request is the message `private.airs3_scan`. Measured live, the key appeared nowhere in Debug. Rotate the key after upgrading. Until you move, a Debug mask hides V2's key, and V1's ([what to do](../README.md#v2-and-v1-the-prisma-airs-key-in-apigee-debug-a25)) |
 | A26 | The call to Prisma AIRS set no `SSLInfo`, so strict certificate checks were off: Apigee accepted a self-signed certificate (L5) | `SSLInfo` with `Enabled` and `Enforce` set to `true`. A certificate failure is a scanner failure |
 | A27 | No size limit. Prisma AIRS refuses a prompt over 2,097,152 characters with HTTP 400 (L10), which V2 handled like an outage, so a fail-open proxy let the oversized prompt through | `maxScanChars`, 100,000 by default, counts the whole text of a scan: a leg's, or on an MCP leg of several scans each scan's; over it, the content is refused without a scan. An HTTP 400 or 413 from Prisma AIRS counts as content that can't be inspected (`onScanError`), never as an outage (`failOpen`) |
 | A28 | Base64 image data inside tool results was sent to Prisma AIRS as text, which pushed scans toward A27's limit | Bytes are judged by what they carry. An inline file is scanned as text when its media type is text or its bytes are UTF-8; otherwise only its bytes are left out, while its name, media type and URL are scanned. Long base64 under a data key is left out only when it is binary with a known file signature |

@@ -29,7 +29,7 @@ The suite needs Node.js only: no packages, no cloud account and no Prisma AIRS k
 It prints one line per case, `PASS` or `FAIL`, with the case's label and title, and under a `FAIL` what went wrong. The last line counts the passes, the failures, and the cases with no expectation for that bundle:
 
 ```text
-v3: <n> pass, 0 fail, <n> with no v3 expectation
+v3: <n> pass, 0 fail
 ```
 
 The exit code is 0 when every case passes, 1 when a case fails, and 2 when the bundle isn't found.
@@ -77,7 +77,7 @@ The recordings cover:
 - blocks for the standard Visa test card number, 4111 1111 1111 1111, in a prompt, a reply, an MCP tool's input and its output, and in the second of two prompt entries (K3);
 - a block of 100,000 characters of harmless text (L11);
 - blocks that carry a masked copy, recorded for the exact scan text each masking case sends, V2's and v3's;
-- error answers: HTTP 400 for a prompt over 2,097,152 characters (L10) and for a 101-character `transaction_id` (L12), and HTTP 403 for a wrong key.
+- error answers: HTTP 400 for a prompt over 2,097,152 characters (L10), for a 101-character `transaction_id` (L12), and, v3.2, for an `app_user` of 101 UTF-8 bytes and an `ai_model` of 101 characters (K10); and HTTP 403 for a wrong key.
 
 Every prompt is harmless: plain questions, filler text and the test card number.
 
@@ -114,6 +114,9 @@ Each case has a label (`finding`) and a title. The label says where the case com
 | `P2NR-*` | Written by a review of that change, each for a finding of the review. The case failed until its fix and passes now; titles that start with "Guard" were written with the fixes and pin their other side |
 | `P3-MON`, `P3-RETRY`, `P3-BRK`, `P3-VC`, `P3-HOOK` | Phase 3: monitor mode, the retry, the circuit breaker, the verdict cache and flow hooks, each from MuleSoft's rule and tests where it has them. Each case failed until its code; titles that start with "Guard" pin what must not change |
 | `P3GATE-COV-*`, `P3GATE-APIGEE-*`, `P3GATE-CONF-*`, `P3GATE-CRIT-*`, `P3GATE-FIX-*` | Written by the review of phase 3, each for a finding of the review, and by its fixes. A case failed until its fix and passes now; titles that start with "Guard" pin behaviour that must not change |
+| `V32-*` | v3.2: the review of v3.1 (11 December 2026). The letter and number after `V32-` name the finding, as [MIGRATION.md](../MIGRATION.md#v31-to-v32) lists them (`V32-C1`, `V32-D1` and so on), and `SIZE` the per-field byte limit. Each case failed on v3.1 and passes on v3.2; cases whose label ends in `g` are guards that pin what v3.2 keeps |
+| `V32G-*` | v3.2: a second review of v3.2 itself, the same day. `V32G-G1`: a 400 for the scan request's own fields is never passed and never counts toward the circuit breaker; `G3`: the `x-` and suffixed text media types; `G4`: the SharedFlow's JavaScript is ASCII only; `G5`: the log note after a byte cut. Each case failed on v3.2 before that review's fixes; cases whose label ends in `g` are guards |
+| `V32E-*` | v3.2: the LLM example's path rule, the same day, after a live run on Meta's Muse. `V32E-E1`: the Responses API of Muse and of OpenAI's models on Vertex AI (`publishers/meta/v1/responses` and `publishers/openai/v1/responses`) is forwarded. The cases read the rule, `RF-AirsNotFound`'s condition, from the example's XML and evaluate it for each request, and check that the policy is enabled and answers 404. `V32E-E2` (12 December): the 404's message says `POST` and `/v1/` and names every publisher, method and path the rule forwards, each list in the message equal to the rule's. The case rebuilds the whole rule from its lists, so any change to the rule fails it until the case and the message are updated with it. Each case failed before its fix; cases whose label ends in `g` are guards that pin what the rule forwarded or refused before |
 
 A title that cites a measurement id, such as L1 or K3, refers to a measurement on a live Apigee or Prisma AIRS tenant, defined in [VERIFICATION.md](../VERIFICATION.md).
 
@@ -137,6 +140,9 @@ A title that cites a measurement id, such as L1 or K3, refers to a measurement o
 | `75-p3gate-coverage.js` to `79-p3gate-fixes.js` | The review of phase 3: four reviewers' cases (coverage, Apigee realism, MuleSoft conformance, completeness), and the cases for what their fixes changed (P3GATE-*) |
 | `70-p3-monitor.js` to `74-p3-hooks.js` | Phase 3: monitor mode, the retry, the circuit breaker, the verdict cache and flow hooks. The cache and breaker cases fill the cache first and read it back; the hook cases run v3 several times on one flow |
 | `80-p3fix-correctness.js`, `81-p3fix-completeness.js` | The review of phase 3's fixes (P3FIX-*) |
+| `83-v32-review.js` | v3.2: field limits in UTF-8 bytes and headers read back as UTF-8, an AIRS 400 for the request's own fields, the per-field byte limit, every spelling of a stream switch, escaped duplicate keys, the Responses API's `program_output` and generated images, Office files, Anthropic's `mcp_tool_listing`, the endpoint hosts and the config map default, gated flow hooks, unknown hook settings, and `airs3.blockMessage` (V32-*) |
+| `84-v32-gate.js` | v3.2's second review: Prisma AIRS's recorded 400s for an `app_user` and a model name over 100 bytes under `failOpen`, `onScanError` and the circuit breaker, Latin-1 text under `x-` text media types, ASCII-only JavaScript, and the log note after a byte cut (V32G-*) |
+| `85-v32-example-paths.js` | v3.2: the LLM example's path rule, read from its XML: the Responses API paths of Muse and OpenAI's models forwarded, and the model calls, methods, projects and other paths the rule forwarded or refused before; and the 404's message, which names every publisher, method and path the rule forwards (V32E-*) |
 | `82-v31-oauth.js` | v3.1, OAuth 2.0 tokens: the mode and where it comes from, the token's rule, one credential on every slot and retry, a rejected token, the cache and breaker keys, the log's `auth`, and leaks (V31-*) |
 | `99-leg-and-empty-reply.js` | A `type` that doesn't match the leg, and a reply with no body that says so |
 | `_shapes.js` | Request and reply builders the cases share; `CRED`, the credential the cache and breaker keys hash in the run; `credKvm`, which puts a stand-in in the config map entry of the run's credential, so a cut case reaches its cut in either mode; `cutIn`, which checks that a case's stand-in cut the step it is about; and `sameStream`, which compares two re-streamed bodies but for each chunk's `created` time. Files that start with `_` are not case files |

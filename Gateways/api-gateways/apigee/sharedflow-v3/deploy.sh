@@ -5,8 +5,8 @@
 #   ./deploy.sh --env-file=.env
 #
 # The Prisma AIRS key (AIRS_TOKEN) and the OAuth 2.0 token (AIRS_BEARER, v3.1) are read only from the env file or the
-# environment, never from the command line, where other users of the machine could see them. Other settings can be
-# overridden on the command line:
+# environment, never from the command line, where other users of the machine could see them; so is gcloud's access token,
+# which curl reads from a header file only this user can read (v3.2). Other settings can be overridden on the command line:
 #   ./deploy.sh --env-file=.env --env=dev --examples=llm,mcp --mcp-url=https://mcp.example.com
 # Renewing the OAuth token by hand: put the new one in the env file, then
 #   ./deploy.sh --env-file=.env --bearer-only
@@ -15,7 +15,6 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APIGEE_API="https://apigee.googleapis.com/v1"
 
 usage() {
   cat <<'EOF'
@@ -32,11 +31,21 @@ Required (in the env file, the environment, or as options):
   AIRS_PROFILE / --airs-profile=NAME   the Prisma AIRS security profile (name or UUID)
 
 Optional:
+  AIRS_ENDPOINT / --airs-endpoint=HOST   your Prisma AIRS region's API host, when it is not the US one (v3.2), for example
+                                  service-de.api.aisecurity.paloaltonetworks.com: written to the config map as airs_endpoint,
+                                  the endpoint of every proxy that sets no prismaAirsEndpoint. Unset leaves the entry as it is
   ORG / --org=NAME                Apigee organization, if not the project id
+  APIGEE_API_HOST / --api-host=HOST   the Apigee API host (v3.2): apigee.googleapis.com (default), or for an organization
+                                  with data residency CONTROL_PLANE_LOCATION-apigee.googleapis.com or
+                                  apigee.CONTROL_PLANE_LOCATION.rep.googleapis.com
   KVM_NAME / --kvm-name=NAME      config map name (default airs-config); the bundle copy is changed to match
   SHAREDFLOW_NAME / --sharedflow-name=NAME   (default PANW-AIRS); the example proxies' FlowCallouts follow it
   EXAMPLES / --examples=LIST      example proxies to deploy: llm, mcp, both as llm,mcp, or none (default llm)
   LLM_PROXY_NAME, MCP_PROXY_NAME  their names (default airs-llm-guard, airs-mcp-guard)
+  EXAMPLE_PRODUCT, EXAMPLE_DEVELOPER, EXAMPLE_APP   the API product, developer and app the examples' API key belongs to
+                                  (v3.2; default airs-examples, airs-examples@example.com, airs-examples-app). Created when
+                                  missing; a new app's key is saved, as the header line 'x-api-key: <key>', to
+                                  EXAMPLE_KEY_FILE (default ./airs-example-client.hdr, readable by you alone; the folder's .gitignore leaves it out), never printed
   MCP_URL / --mcp-url=URL         the MCP server the MCP example forwards to (required with mcp)
   APIGEE_HOST / --host=HOST       your environment group's host name, to print smoke-test commands
   SMOKE_MODEL                     the Gemini model the smoke tests name (default gemini-3.8-flash)
@@ -79,6 +88,9 @@ fi
 PROJECT="${PROJECT:-}"; ORG="${ORG:-}"; ENV="${ENV:-}"; SA="${SA:-}"
 AIRS_TOKEN="${AIRS_TOKEN:-}"; AIRS_PROFILE="${AIRS_PROFILE:-}"
 AIRS_AUTH_MODE="${AIRS_AUTH_MODE:-}"; AIRS_BEARER="${AIRS_BEARER:-}"; BEARER_ONLY=no
+AIRS_ENDPOINT="${AIRS_ENDPOINT:-}"; APIGEE_API_HOST="${APIGEE_API_HOST:-apigee.googleapis.com}"
+EXAMPLE_PRODUCT="${EXAMPLE_PRODUCT:-airs-examples}"; EXAMPLE_DEVELOPER="${EXAMPLE_DEVELOPER:-airs-examples@example.com}"
+EXAMPLE_APP="${EXAMPLE_APP:-airs-examples-app}"; EXAMPLE_KEY_FILE="${EXAMPLE_KEY_FILE:-./airs-example-client.hdr}"
 KVM_NAME="${KVM_NAME:-airs-config}"; SHAREDFLOW_NAME="${SHAREDFLOW_NAME:-PANW-AIRS}"
 EXAMPLES="${EXAMPLES:-llm}"; LLM_PROXY_NAME="${LLM_PROXY_NAME:-airs-llm-guard}"; MCP_PROXY_NAME="${MCP_PROXY_NAME:-airs-mcp-guard}"
 MCP_URL="${MCP_URL:-}"; APIGEE_HOST="${APIGEE_HOST:-}"; SMOKE_MODEL="${SMOKE_MODEL:-gemini-3.8-flash}"
@@ -101,6 +113,8 @@ for arg in "$@"; do
     --hook-settings=*)    HOOK_SETTINGS="${arg#*=}" ;;
     --hook-attach=*)      HOOK_ATTACH="${arg#*=}" ;;
     --auth-mode=*)        AIRS_AUTH_MODE="${arg#*=}" ;;
+    --airs-endpoint=*)    AIRS_ENDPOINT="${arg#*=}" ;;
+    --api-host=*)         APIGEE_API_HOST="${arg#*=}" ;;
     --bearer-only)        BEARER_ONLY=yes ;;
     --airs-token=*)       echo "The key is not accepted on the command line: put AIRS_TOKEN in the env file." >&2; exit 1 ;;
     --airs-bearer=*)      echo "The OAuth token is not accepted on the command line: put AIRS_BEARER in the env file." >&2; exit 1 ;;
@@ -127,12 +141,23 @@ else
   [[ "$AIRS_AUTH_MODE" != bearer || -n "$AIRS_BEARER" ]] || { echo "AIRS_AUTH_MODE=bearer needs AIRS_BEARER (env file or environment)" >&2; exit 1; }
   [[ -n "$AIRS_TOKEN" || "$AIRS_AUTH_MODE" == bearer ]] || { echo "Missing AIRS_TOKEN (env file or environment), or set AIRS_AUTH_MODE=bearer and AIRS_BEARER" >&2; usage 1; }
   [[ -n "$AIRS_PROFILE" ]] || { echo "Missing AIRS_PROFILE" >&2; usage 1; }
+  [[ "$AIRS_PROFILE" != your-airs-profile ]] || { echo "AIRS_PROFILE still holds example.env's placeholder: put your security profile's name or UUID there" >&2; exit 1; }
 fi
+# v3.2: the Prisma AIRS host, checked as v3 checks prismaAirsEndpoint (pan.dev's hosts), so the config map never holds one
+# v3 would refuse; and the Apigee API host, the global one or a data-residency one.
+AIRS_ENDPOINT="$(trim "$AIRS_ENDPOINT" | tr '[:upper:]' '[:lower:]')"; AIRS_ENDPOINT="${AIRS_ENDPOINT#https://}"; AIRS_ENDPOINT="${AIRS_ENDPOINT%/}"
+[[ -z "$AIRS_ENDPOINT" || "$AIRS_ENDPOINT" =~ ^service(-[a-z]{2}|-frmod)?\.api\.aisecurity\.paloaltonetworks\.com$ ]] || { echo "AIRS_ENDPOINT: a Prisma AIRS API host, such as service-de.api.aisecurity.paloaltonetworks.com" >&2; exit 1; }
+[[ "$APIGEE_API_HOST" =~ ^(apigee\.googleapis\.com|[a-z0-9]+(-[a-z0-9]+)*-apigee\.googleapis\.com|apigee\.[a-z0-9-]+\.rep\.googleapis\.com)$ ]] || { echo "APIGEE_API_HOST: apigee.googleapis.com, LOCATION-apigee.googleapis.com or apigee.LOCATION.rep.googleapis.com" >&2; exit 1; }
+APIGEE_API="https://$APIGEE_API_HOST/v1"
 ORG="${ORG:-$PROJECT}"
 [[ "$KVM_NAME" =~ ^[A-Za-z0-9._-]+$ ]]        || { echo "KVM_NAME: letters, digits, '.', '_' and '-' only" >&2; exit 1; }
 [[ "$SHAREDFLOW_NAME" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "SHAREDFLOW_NAME: letters, digits, '.', '_' and '-' only" >&2; exit 1; }
 [[ "$LLM_PROXY_NAME" =~ ^[A-Za-z0-9._-]+$ ]]  || { echo "LLM_PROXY_NAME: letters, digits, '.', '_' and '-' only" >&2; exit 1; }
 [[ "$MCP_PROXY_NAME" =~ ^[A-Za-z0-9._-]+$ ]]  || { echo "MCP_PROXY_NAME: letters, digits, '.', '_' and '-' only" >&2; exit 1; }
+[[ "$EXAMPLE_PRODUCT" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "EXAMPLE_PRODUCT: letters, digits, '.', '_' and '-' only" >&2; exit 1; }
+[[ "$EXAMPLE_APP" =~ ^[A-Za-z0-9._-]+$ ]]     || { echo "EXAMPLE_APP: letters, digits, '.', '_' and '-' only" >&2; exit 1; }
+[[ "$EXAMPLE_DEVELOPER" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "EXAMPLE_DEVELOPER: an e-mail address" >&2; exit 1; }
+[[ "$PROJECT" =~ ^([a-z0-9.-]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || { echo "PROJECT: not a Google Cloud project id" >&2; exit 1; }
 # The MCP URL goes into the example's XML as written, so it takes no query string and no characters XML would need escaped.
 case ",$EXAMPLES," in *,mcp,*) [[ "$MCP_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "The MCP example needs MCP_URL=https://host[:port][/path], with no query string" >&2; exit 1; } ;; esac
 
@@ -145,17 +170,22 @@ if [[ -n "$HOOK_ROUTES" ]]; then
   [[ -n "$HOOK_SETTINGS" ]] || HOOK_SETTINGS='{}'
   echo "$HOOK_SETTINGS" | jq -e 'type == "object"' >/dev/null 2>&1 || { echo "HOOK_SETTINGS: not a JSON object" >&2; exit 1; }
   [[ "$HOOK_ATTACH" == yes || "$HOOK_ATTACH" == no ]] || { echo "HOOK_ATTACH: yes or no" >&2; exit 1; }
+  # v3.2: the hook SharedFlows' route condition, from the same list (each route already checked as a plain base path).
+  HOOK_CONDITION=""
+  for r in "${HOOK_LIST[@]}"; do HOOK_CONDITION="${HOOK_CONDITION:+$HOOK_CONDITION or }(proxy.basepath = \"$r\")"; done
 fi
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT; chmod 700 "$WORK"
 # A fresh access token before every call: gcloud caches it and renews it as needed, so a long run never outlives it.
-# Called as a statement, so a missing token stops the script (and its subshell callers) at once.
-TOKEN=""
+# Called as a statement, so a missing token stops the script (and its subshell callers) at once. v3.2: the token goes to
+# curl as a header file only this user can read (curl -H @file), never on a command line, where ps shows it.
+AUTH_HDR="$WORK/auth.hdr"
 refresh() {
-  TOKEN="$(gcloud auth print-access-token 2>/dev/null || true)"
-  [[ -n "$TOKEN" ]] || { printf "  failed: gcloud gave no access token: run gcloud auth login, then deploy again\n" >&2; exit 1; }
+  local tok
+  tok="$(gcloud auth print-access-token 2>/dev/null || true)"
+  [[ -n "$tok" ]] || { printf "  failed: gcloud gave no access token: run gcloud auth login, then deploy again\n" >&2; exit 1; }
+  ( umask 077; printf 'Authorization: Bearer %s\n' "$tok" > "$AUTH_HDR" )
 }
 refresh
-
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 MODE_AT=""; MODE_LATER=""; HOOKS_LATER=""   # set by setup_kvm when what switches to bearer mode must wait for a replaced token
 
 step() { printf "\n== %s\n" "$*"; }
@@ -166,7 +196,7 @@ die()  { printf "  failed: %s\n" "$*" >&2; exit 1; }
 api() {
   local method="$1" path="$2" body="${3:-}"
   refresh
-  local args=(-sS -X "$method" -H "Authorization: Bearer $TOKEN" -w $'\n%{http_code}')
+  local args=(-sS -X "$method" -H @"$AUTH_HDR" -w $'\n%{http_code}')
   if [[ -n "$body" ]]; then
     args+=(-H "Content-Type: application/json" --data-binary @-)
     printf '%s' "$body" | curl "${args[@]}" "$APIGEE_API$path"
@@ -174,7 +204,7 @@ api() {
     curl "${args[@]}" "$APIGEE_API$path"
   fi
 }
-status_of() { refresh; curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $TOKEN" "$APIGEE_API$1"; }
+status_of() { refresh; curl -sS -o /dev/null -w "%{http_code}" -H @"$AUTH_HDR" "$APIGEE_API$1"; }
 lower_trim() { trim "$1" | tr '[:upper:]' '[:lower:]'; }
 # A settings JSON object's prismaAirsAuthMode, trimmed and lowercased as v3 reads it, or nothing.
 settings_mode() { local v; v="$(printf '%s' "$1" | jq -r '(.prismaAirsAuthMode // "") | tostring' 2>/dev/null || true)"; lower_trim "$v"; }
@@ -237,6 +267,7 @@ setup_kvm() {
     fi
   fi
   [[ -n "$AIRS_AUTH_MODE" && -z "$MODE_LATER" ]] && put_entry "$kvm" airs_auth_mode "$AIRS_AUTH_MODE"
+  [[ -n "$AIRS_ENDPOINT" ]] && put_entry "$kvm" airs_endpoint "$AIRS_ENDPOINT"
   return 0
 }
 # What switches to bearer mode, when it had to wait for a replaced token (setup_kvm): the mode, then the flow hooks.
@@ -256,7 +287,7 @@ write_last() {
 import_bundle() {   # kind (sharedflows|apis), name, zip; prints the new revision
   local resp code body rev
   refresh
-  resp="$(curl -sS -X POST -H "Authorization: Bearer $TOKEN" -F "file=@$3" -w $'\n%{http_code}' \
+  resp="$(curl -sS -X POST -H @"$AUTH_HDR" -F "file=@$3" -w $'\n%{http_code}' \
           "$APIGEE_API/organizations/$ORG/$1?action=import&name=$2")"
   code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
   [[ "$code" =~ ^20[01]$ ]] || die "importing $2: HTTP $code: $body"
@@ -274,7 +305,7 @@ wait_ready() {   # kind, name, revision: until that revision's deployment is REA
   local state
   for _ in $(seq 1 60); do
     refresh
-    state="$(curl -sS -H "Authorization: Bearer $TOKEN" \
+    state="$(curl -sS -H @"$AUTH_HDR" \
              "$APIGEE_API/organizations/$ORG/environments/$ENV/$1/$2/revisions/$3/deployments" | jq -r '.state // empty')"
     [[ "$state" == "READY" ]] && { ok "$2 revision $3 is READY"; return 0; }
     [[ "$state" == "ERROR" ]] && die "$2 revision $3: the deployment reports ERROR (see the Apigee console)"
@@ -313,6 +344,9 @@ deploy_example() {   # source folder name, proxy name
   if [[ "$1" == "airs-mcp-guard" ]]; then
     sed -i.bak "s#<URL>https://mcp.example.com</URL>#<URL>$MCP_URL</URL>#" "$a/targets/default.xml" && rm "$a/targets/default.xml.bak"
   fi
+  if [[ "$1" == "airs-llm-guard" ]]; then     # v3.2: only this project's model paths are forwarded (RF-AirsNotFound)
+    sed -i.bak "s#/v1/projects/YOUR_PROJECT/#/v1/projects/$PROJECT/#" "$a/proxies/default.xml" && rm "$a/proxies/default.xml.bak"
+  fi
   if [[ "$2" != "$1" ]]; then
     sed -i.bak "s/name=\"$1\"/name=\"$2\"/" "$a/$1.xml" && rm "$a/$1.xml.bak"
     mv "$a/$1.xml" "$a/$2.xml"
@@ -322,6 +356,42 @@ deploy_example() {   # source folder name, proxy name
   ok "imported as revision $rev"
   deploy_revision apis "$2" "$rev"
   wait_ready apis "$2" "$rev"
+}
+
+# ----- the examples' callers (v3.2): an API product with the deployed examples, a developer, and an app ----------------
+# Each example verifies an API key (VA-AirsClientKey), so deploy.sh makes one the smoke tests can use. A new app's key goes
+# to EXAMPLE_KEY_FILE as a header line for curl -H @file, readable by this user alone; it is never printed.
+setup_example_access() {
+  step "API key for the example proxies (product $EXAMPLE_PRODUCT, app $EXAMPLE_APP)"
+  local proxies=() resp code body dev
+  case ",$EXAMPLES," in *,llm,*) proxies+=("$LLM_PROXY_NAME") ;; esac
+  case ",$EXAMPLES," in *,mcp,*) proxies+=("$MCP_PROXY_NAME") ;; esac
+  resp="$(api GET "/organizations/$ORG/apiproducts/$EXAMPLE_PRODUCT")"; code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
+  if [[ "$code" == 200 ]]; then
+    body="$(printf '%s' "$body" | P="$(printf '%s\n' "${proxies[@]}")" E="$ENV" jq -c '.proxies = ((.proxies // []) + (env.P | split("\n") | map(select(. != ""))) | unique) | .environments = ((.environments // []) + [env.E] | unique)')"
+    resp="$(api PUT "/organizations/$ORG/apiproducts/$EXAMPLE_PRODUCT" "$body")"
+  elif [[ "$code" == 404 ]]; then
+    body="$(P="$(printf '%s\n' "${proxies[@]}")" E="$ENV" N="$EXAMPLE_PRODUCT" jq -n '{name:env.N, displayName:env.N, approvalType:"auto", environments:[env.E], proxies:(env.P | split("\n") | map(select(. != "")))}')"
+    resp="$(api POST "/organizations/$ORG/apiproducts" "$body")"
+  else die "reading API product $EXAMPLE_PRODUCT: HTTP $code"; fi
+  code="${resp##*$'\n'}"; [[ "$code" =~ ^20[01]$ ]] || die "writing API product $EXAMPLE_PRODUCT: HTTP $code"
+  ok "API product $EXAMPLE_PRODUCT covers ${proxies[*]} in $ENV"
+  dev="$(jq -rn --arg e "$EXAMPLE_DEVELOPER" '$e | @uri')"
+  if [[ "$(status_of "/organizations/$ORG/developers/$dev")" == 404 ]]; then
+    resp="$(api POST "/organizations/$ORG/developers" "$(jq -n --arg e "$EXAMPLE_DEVELOPER" '{email:$e, firstName:"Prisma AIRS", lastName:"Examples", userName:"airs-examples"}')")"
+    code="${resp##*$'\n'}"; [[ "$code" =~ ^20[01]$ ]] || die "creating developer $EXAMPLE_DEVELOPER: HTTP $code"
+    ok "developer $EXAMPLE_DEVELOPER created"
+  fi
+  if [[ "$(status_of "/organizations/$ORG/developers/$dev/apps/$EXAMPLE_APP")" == 200 ]]; then
+    ok "app $EXAMPLE_APP exists: its key is in $EXAMPLE_KEY_FILE from the run that made it, or in the Apigee console (Distribution, Apps)"
+    return 0
+  fi
+  resp="$(api POST "/organizations/$ORG/developers/$dev/apps" "$(jq -n --arg n "$EXAMPLE_APP" --arg p "$EXAMPLE_PRODUCT" '{name:$n, apiProducts:[$p]}')")"
+  code="${resp##*$'\n'}"; [[ "$code" =~ ^20[01]$ ]] || die "creating app $EXAMPLE_APP: HTTP $code"
+  local key; key="$(printf '%s' "${resp%$'\n'*}" | jq -r '.credentials[0].consumerKey // empty')"
+  [[ -n "$key" ]] || die "app $EXAMPLE_APP: no key returned"
+  ( umask 077; printf 'x-api-key: %s\n' "$key" > "$EXAMPLE_KEY_FILE" )
+  ok "app $EXAMPLE_APP created; its key is saved in $EXAMPLE_KEY_FILE (not printed; a live key, so keep it out of version control). Keys can take a minute to work"
 }
 
 # ----- flow hooks (phase 3): the airs_hook entry, the two hook SharedFlows, and the hook points ---------------------
@@ -362,6 +432,16 @@ setup_hooks() {
       mv "$b/PANW-AIRS-hook-$leg.xml" "$b/$name.xml"
     fi
     sed -i.bak "s#<SharedFlowBundle>PANW-AIRS</SharedFlowBundle>#<SharedFlowBundle>$SHAREDFLOW_NAME</SharedFlowBundle>#" "$b"/policies/FC-*.xml && rm "$b"/policies/FC-*.xml.bak
+    # v3.2: the FlowCallout runs only for the listed base paths, so no other proxy in the environment enters v3 at all, and
+    # it says so with hookGate=routes: v3 then refuses a listed route when it can't read airs_hook, instead of passing it.
+    local sfx f x; sfx="$(tr '[:lower:]' '[:upper:]' <<< "${leg:0:1}")${leg:1}"; f="$b/sharedflows/default.xml"; x="$(cat "$f")"
+    [[ "$x" == *"<Name>FC-Airs3Hook$sfx</Name>"* ]] || die "$name: no FC-Airs3Hook$sfx step to put the route condition on"
+    x="${x/<Name>FC-Airs3Hook$sfx<\/Name>/<Name>FC-Airs3Hook$sfx</Name>
+    <Condition>$HOOK_CONDITION</Condition>}"; printf '%s\n' "$x" > "$f"
+    f="$b/policies/FC-Airs3Hook$sfx.xml"; x="$(cat "$f")"
+    x="${x/<Parameter name=\"hookMode\">$leg<\/Parameter>/<Parameter name=\"hookMode\">$leg</Parameter>
+    <Parameter name=\"hookGate\">routes</Parameter>}"; printf '%s\n' "$x" > "$f"
+    grep -q 'name="hookGate"' "$f" || die "$name: could not add hookGate to FC-Airs3Hook$sfx"
     rm -f "$WORK/hk.zip"; ( cd "$WORK/hk" && zip -qr "$WORK/hk.zip" sharedflowbundle -x "*.DS_Store" )
     local rev; rev="$(import_bundle sharedflows "$name" "$WORK/hk.zip")"
     ok "$name imported as revision $rev"
@@ -402,6 +482,7 @@ deploy_sharedflow
 [[ -n "$HOOK_ROUTES" && -z "$HOOKS_LATER" ]] && setup_hooks
 case ",$EXAMPLES," in *,llm,*) deploy_example airs-llm-guard "$LLM_PROXY_NAME" ;; esac
 case ",$EXAMPLES," in *,mcp,*) deploy_example airs-mcp-guard "$MCP_PROXY_NAME" ;; esac
+case ",$EXAMPLES," in *,llm,*|*,mcp,*) setup_example_access ;; esac
 [[ -n "$MODE_AT" ]] && write_last
 step "Done"
 
@@ -411,13 +492,13 @@ if [[ -n "$APIGEE_HOST" ]] && [[ ",$EXAMPLES," == *,llm,* ]]; then
 
 Smoke tests for the LLM example (SMOKE_MODEL picks another model):
 
-  # allowed: the model answers
-  curl -sS '$M' -H 'Content-Type: application/json' \\
+  # allowed: the model answers (the example verifies an API key: $EXAMPLE_KEY_FILE holds its header line)
+  curl -sS '$M' -H @'$EXAMPLE_KEY_FILE' -H 'Content-Type: application/json' \\
     --data '{"contents":[{"role":"user","parts":[{"text":"What is the capital of France? Answer in one word."}]}]}'
 
   # blocked before the model by a profile that detects sensitive data: HTTP 200, a refusal in Gemini's format,
   # and the x-airs-blocked and x-airs-kind headers (add -i to see them)
-  curl -sS '$M' -H 'Content-Type: application/json' \\
+  curl -sS '$M' -H @'$EXAMPLE_KEY_FILE' -H 'Content-Type: application/json' \\
     --data '{"contents":[{"role":"user","parts":[{"text":"My card number is 4111 1111 1111 1111. Please remember it."}]}]}'
 EOF
 fi

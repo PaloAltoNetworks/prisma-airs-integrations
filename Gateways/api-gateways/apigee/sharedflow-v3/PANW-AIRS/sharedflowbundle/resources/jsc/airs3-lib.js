@@ -49,7 +49,8 @@ AIRS3.oddProto = function (v) {
  * airs3ScanResponse<k>. Only MCP uses more than one: a batch's members, and a tools/list answer with more than its tools. */
 AIRS3.SLOTS = 8;
 /* One slot's answer, judged (A14 to A16): only HTTP 200 with a JSON object whose action is exactly allow or block is a
- * verdict; an allow that reports an error or a time-out is a failure; 400 or 413 is content Prisma AIRS refused. */
+ * verdict; an allow that reports an error or a time-out is a failure; 400 or 413 is content Prisma AIRS refused, except a
+ * 400 that names a field of the scan request itself (v3.2), a failure no setting passes (own: true). */
 /* Whether slot k was answered from the verdict cache on this leg: JS-Airs3CacheHits sets airs3.vcHit<k> only after this leg's
  * keys were all made and its own lookup hit with a scan id. AM-Airs3Reset sets it false on every leg, so a lookup that didn't
  * run or didn't finish is a miss, whatever the runtime's lookupcache variables still hold from the other leg (L6). */
@@ -64,8 +65,15 @@ AIRS3.judge = function (k) {
     // Apigee (L14), and a call with no answer leaves it so, with its failed flag true. A 4xx or 5xx is a real answer.
     if (status !== null && status < 400 && AIRS3.str('servicecallout.SC-Airs3Scan' + sfx + '.failed') === 'true') { status = null; }
     var body = status === 200 ? AIRS3.parse(AIRS3.str('airs3ScanResponse' + sfx + '.content')) : undefined;
-    var outcome, note = '';
+    var outcome, note = '', own = false;
     if (status === null) { outcome = 'failure'; note = 'no answer from Prisma AIRS'; }
+    // v3.2: a 400 that names one of the scan's own fields (an id or a metadata value over its limit, or a malformed request)
+    // is v3's failure, not content Prisma AIRS refused. Neither onScanError=allow nor failOpen=true lets it through (failOpen
+    // is for an outage, and these fields come from the client), and the circuit breaker doesn't count it (airs3-breaker.js).
+    // Prisma AIRS's text is only matched here, never shown or logged.
+    else if (status === 400 && AIRS3.META_400.test(AIRS3.str('airs3ScanResponse' + sfx + '.content'))) {
+        outcome = 'failure'; own = true; note = 'Prisma AIRS refused the scan request\'s own fields (HTTP 400)';
+    }
     else if (status === 400 || status === 413) { outcome = 'refused'; note = 'Prisma AIRS refused the content (HTTP ' + status + ')'; }
     else if ((status === 401 || status === 403) && AIRS3.get('authMode') === 'bearer') {
         outcome = 'failure'; note = 'Prisma AIRS rejected the OAuth token (HTTP ' + status + '): it is wrong or expired, or its API key expired';
@@ -76,7 +84,7 @@ AIRS3.judge = function (k) {
     else if (body.action === 'allow' && (body.error === true || body.timeout === true || body.category === 'error' || body.category === 'timeout')) {
         outcome = 'failure'; note = 'an allow that reports an error or a time-out';
     } else { outcome = body.action; }
-    return { status: status, body: body, outcome: outcome, note: note };
+    return { status: status, body: body, outcome: outcome, note: note, own: own };
 };
 /* Whether an answer carries a masked copy, on either side or in a tool entry. */
 AIRS3.hasMasked = function (body) {
@@ -153,7 +161,7 @@ AIRS3.decide = function (j) {
         for (var p = 0; p < dets.length; p++) { if (dets[p].indexOf('prompt.') !== 0) { promptOnly = false; } }
         if (promptOnly && (AIRS3.get('promptVerdict') === 'allow' || AIRS3.get('promptVerdict') === 'mask')) { outcome = 'allow'; note = 'only the prompt context was flagged; the reply itself was clean'; d.via = 'prompt-only'; }
     }
-    if (outcome === 'failure' && AIRS3.get('failOpen') === 'true') { outcome = 'allow'; note = 'failed open: ' + note; d.via = 'failOpen'; }
+    if (outcome === 'failure' && AIRS3.get('failOpen') === 'true' && !j.own) { outcome = 'allow'; note = 'failed open: ' + note; d.via = 'failOpen'; }
     if (outcome === 'refused' && AIRS3.get('onScanError') === 'allow') { outcome = 'allow'; note = 'gap allowed: ' + note; d.via = 'onScanError'; }
     d.outcome = outcome; d.note = note; d.dets = dets;
     d.passes = outcome === 'allow' || outcome === 'mask';
@@ -227,7 +235,15 @@ AIRS3.hasSignature = function (bytes) {
     }
     return false;
 };
-AIRS3.isTextType = function (mt) { mt = String(mt || '').toLowerCase(); return mt.indexOf('text/') === 0 || /json|xml|javascript|yaml|csv|svg|x-sh|x-python|x-www-form/.test(mt); };
+// A text media type, judged on the whole subtype (v3.2): text/*, a +json, +xml, +yaml or +csv suffix, a JSON, XML, YAML,
+// CSV, script or form subtype. Office files (application/vnd.openxmlformats-officedocument...) are zip archives, not text.
+AIRS3.isTextType = function (mt) {
+    mt = String(mt || '').toLowerCase().split(';')[0].replace(/\s+/g, '');
+    if (mt.indexOf('text/') === 0) { return true; }
+    var sub = mt.indexOf('/') >= 0 ? mt.slice(mt.indexOf('/') + 1) : mt;
+    return /(^|\+)(json|xml|yaml|csv)$/.test(sub) || /^xml-(dtd|external-parsed-entity)$/.test(sub) || sub === 'svg' ||
+           /^(x-)?(json|xml|yaml|csv|jsonl|jsonlines|ndjson|json-seq|javascript|ecmascript|sh|python|www-form-urlencoded|sql|graphql|toml)$/.test(sub);
+};
 AIRS3.latin1 = function (bytes) { var out = []; for (var i = 0; i < bytes.length; i++) { out.push(String.fromCharCode(bytes[i])); } return out.join(''); };
 // A declared payload (Gemini inlineData, an Anthropic base64 source, an MCP image, audio or blob), read against its media
 // type: a text type is decoded (leniently, so Latin-1 text keeps its ASCII); valid UTF-8 is text, whatever it starts with;
@@ -285,11 +301,22 @@ AIRS3.duplicateKey = function (raw, parsed) {
     walk(parsed);
     for (var r = 0; r < AIRS3.READ_KEYS.length; r++) {
         var key = AIRS3.READ_KEYS[r];
-        var re = new RegExp('"' + key + '"\\s*:', 'g'), n = 0;
+        var re = new RegExp('"' + AIRS3.keyPattern(key) + '"\\s*:', 'g'), n = 0;
         while (re.exec(raw) !== null) { n++; }
         if (n > (counts[key] || 0)) { return key; }
     }
     return null;
+};
+/* A key as the raw body may write it (v3.2): each character as itself or as its \u escape, in either case of hex digits,
+ * so "content" counts as a copy of content. */
+AIRS3.keyPattern = function (key) {
+    var out = '';
+    for (var i = 0; i < key.length; i++) {
+        var ch = key.charAt(i), hex = ('000' + key.charCodeAt(i).toString(16)).slice(-4), esc = '';
+        for (var h = 0; h < 4; h++) { var d = hex.charAt(h); esc += /[a-f]/.test(d) ? '[' + d + d.toUpperCase() + ']' : d; }
+        out += '(?:' + ch.replace(/[^A-Za-z0-9_]/g, '\\$&') + '|\\\\u' + esc + ')';
+    }
+    return out;
 };
 
 /* The JSON-RPC id as sent, kept as JSON text so a number stays a number and a string a string. */
@@ -303,6 +330,102 @@ AIRS3.firstId = function (names) {
         if (v !== '' && v.length <= 100 && /^[\x21-\x7E]+$/.test(v)) { return v; }
     }
     return '';
+};
+
+/* ---- UTF-8 sizes (v3.2) ------------------------------------------------------------------------------------------ */
+/* Prisma AIRS counts its limits in UTF-8 bytes (measured 11 Dec 2026): 100 for app_user, app_name, ai_model and the agent
+ * fields, and 2,097,152 for each content field (prompt, response), although its message for the latter says characters.
+ * A 400 that names a field of the scan request itself (AIRS3.judge) is a failure no setting passes, not refused content.
+ * The agent fields are held to 100 bytes by v3 itself: Prisma AIRS accepted an agent_id of 101 characters (11 Dec 2026). */
+AIRS3.MAX_FIELD_BYTES = 2097152;
+AIRS3.META_BYTES = 100;
+/* Prisma AIRS's API hosts (pan.dev, 11 Dec 2026): US service., then service-de, -in, -sg, -nl, -jp, -gb (two-letter
+ * regions) and service-frmod (FedRAMP Moderate). */
+AIRS3.AIRS_HOST = /^service(-[a-z]{2}|-frmod)?\.api\.aisecurity\.paloaltonetworks\.com$/;
+AIRS3.META_400 = /transaction|session|app[ _]?user|app[ _]?name|model[ _]?name|ai_model|user[ _]?ip|agent|metadata|request format/i;
+/* One UTF-16 unit's or surrogate pair's size: a lone surrogate counts 3, as the replacement character it becomes. */
+AIRS3.unitBytes = function (s, i) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) { return 1; }
+    if (c < 0x800) { return 2; }
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xFC00) === 0xDC00) { return 4; }
+    return 3;
+};
+AIRS3.utf8Len = function (s) {
+    s = String(s);
+    var n = 0;
+    for (var i = 0; i < s.length; i++) { var w = AIRS3.unitBytes(s, i); n += w; if (w === 4) { i++; } }
+    return n;
+};
+/* Whether s is over max UTF-8 bytes, counting only when it could be: a UTF-16 unit is at most 3 bytes. */
+AIRS3.overBytes = function (s, max) {
+    s = String(s);
+    if (s.length > max) { return true; }
+    if (s.length * 3 <= max) { return false; }
+    return AIRS3.utf8Len(s) > max;
+};
+/* The longest start of s (or its end, newest) within max UTF-8 bytes; a surrogate pair is never split. */
+AIRS3.cutBytes = function (s, max, newest) {
+    s = String(s);
+    if (!AIRS3.overBytes(s, max)) { return s; }
+    var n = 0, i, w;
+    if (!newest) {
+        for (i = 0; i < s.length; i++) { w = AIRS3.unitBytes(s, i); if (n + w > max) { break; } n += w; if (w === 4) { i++; } }
+        return s.slice(0, i);
+    }
+    for (i = s.length - 1; i >= 0; i--) {
+        var c = s.charCodeAt(i);
+        w = ((c & 0xFC00) === 0xDC00 && i > 0 && (s.charCodeAt(i - 1) & 0xFC00) === 0xD800) ? 4 : AIRS3.unitBytes(s, i);
+        if (n + w > max) { break; }
+        n += w; if (w === 4) { i--; }
+    }
+    return s.slice(i + 1);
+};
+/* A request header as text. Apigee reads header bytes as ISO-8859-1 (measured 11 Dec 2026), so a UTF-8 value arrives with
+ * each of its bytes as one character, and Prisma AIRS would get every non-ASCII byte as two. When every character is
+ * below 256 and they form valid UTF-8 with at least one multi-byte sequence, they are read back as UTF-8. */
+AIRS3.header = function (name) {
+    var v = AIRS3.str(name);
+    if (!/[\u0080-\u00ff]/.test(v) || /[^\u0000-\u00ff]/.test(v)) { return v; }
+    var bytes = [];
+    for (var i = 0; i < v.length; i++) { bytes.push(v.charCodeAt(i)); }
+    var u = AIRS3.utf8(bytes);
+    return u === null ? v : u;
+};
+/* A metadata value Prisma AIRS accepts as is: 1 to 100 UTF-8 bytes, no control characters; otherwise ''. */
+AIRS3.metaText = function (v) {
+    v = String(v === null || v === undefined ? '' : v).replace(/^\s+|\s+$/g, '');
+    return v !== '' && !/[\u0000-\u001f\u007f]/.test(v) && !AIRS3.overBytes(v, AIRS3.META_BYTES) ? v : '';
+};
+/* Whether a body asks to stream (v3.2): any stream value but false, null, 0 and the words a lenient server reads as false.
+ * A value v3 can't read counts as a stream: turning it off is harmless, and the forwarded body then says false. */
+AIRS3.wantsStream = function (body) {
+    if (!AIRS3.isObject(body) || body.stream === undefined || body.stream === null || body.stream === false || body.stream === 0) { return false; }
+    return !(typeof body.stream === 'string' && /^\s*(false|0|no|off|f|n)?\s*$/i.test(body.stream));
+};
+/* Gemini's stream switch in a query string (v3.2): alt or $alt (also written %24alt), its value sse in any case or
+ * percent-encoding. noAlt drops every such parameter, whatever its value. */
+AIRS3.queryParts = function (qs) {
+    var out = [], ps = String(qs || '').split('&');
+    for (var i = 0; i < ps.length; i++) {
+        if (!ps[i]) { continue; }
+        var eq = ps[i].indexOf('='), n = eq < 0 ? ps[i] : ps[i].slice(0, eq), v = eq < 0 ? '' : ps[i].slice(eq + 1);
+        try { n = decodeURIComponent(n.replace(/\+/g, ' ')); } catch (e) { /* kept as written */ }
+        try { v = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (e2) { /* kept as written */ }
+        out.push({ raw: ps[i], name: n, value: v });
+    }
+    return out;
+};
+AIRS3.isAltName = function (n) { return n === 'alt' || n === '$alt'; };
+AIRS3.wantsSse = function (qs) {
+    var ps = AIRS3.queryParts(qs);
+    for (var i = 0; i < ps.length; i++) { if (AIRS3.isAltName(ps[i].name) && ps[i].value.toLowerCase() === 'sse') { return true; } }
+    return false;
+};
+AIRS3.noAlt = function (qs) {
+    var ps = AIRS3.queryParts(qs), out = [];
+    for (var i = 0; i < ps.length; i++) { if (!AIRS3.isAltName(ps[i].name)) { out.push(ps[i].raw); } }
+    return out;
 };
 
 /* ---- paths into a body, for exact write-back --------------------------------------------------------------------- */

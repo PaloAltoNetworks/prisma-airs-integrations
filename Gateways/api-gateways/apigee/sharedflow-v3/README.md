@@ -15,7 +15,7 @@ It reads five APIs, streamed and not, tool calls included:
 
 It fails closed by default: content that Prisma AIRS can't scan, or that v3 can't inspect, is refused, not passed. The few things it passes unscanned, such as an LLM reply outside 2xx and a request with no body, are each logged ([What v3 doesn't read, refuses or passes](#what-v3-doesnt-read-refuses-or-passes)).
 
-This is v3, phases 1 to 3: phase 2 reads MCP completely, batches included, and phase 3 adds the [operations settings](#operations) and [flow hooks](#flow-hooks). v3.1 can also authenticate to Prisma AIRS with an [OAuth 2.0 token](#oauth-20-tokens) instead of the API key. It keeps V2's SharedFlow name and FlowCallout parameters, so existing proxies keep calling it, but its defaults are stricter and some answers change. Read [MIGRATION.md](MIGRATION.md) before you upgrade. V2 stays in [`../sharedflow/`](../sharedflow/).
+This is v3, phases 1 to 3: phase 2 reads MCP completely, batches included, and phase 3 adds the [operations settings](#operations) and [flow hooks](#flow-hooks). v3.1 can also authenticate to Prisma AIRS with an [OAuth 2.0 token](#oauth-20-tokens) instead of the API key. v3.2 fixes what a review of v3.1 found, from example proxies that anyone could call to field limits Prisma AIRS counts in bytes ([New in v3.2](#new-in-v32)). Each version's changes are in the folder's [CHANGELOG.md](../CHANGELOG.md); only the newest version gets changes. It keeps V2's SharedFlow name and FlowCallout parameters, so existing proxies keep calling it, but its defaults are stricter and some answers change. Read [MIGRATION.md](MIGRATION.md) before you upgrade. V2 stays in [`../sharedflow/`](../sharedflow/).
 
 ---
 
@@ -59,6 +59,23 @@ New settings also choose what is scanned: `scanMessageRoles` adds system and ass
 
 Upgrading from V2 takes a few steps, among them a service account and a key rotation: see [Moving from V2](#moving-from-v2).
 
+### New in v3.2
+
+Fixes from a review of v3.1 (11 December 2026), each tested live on runtime 1-18-0-apigee-11 or in the unit suite, except parts of `deploy.sh` that ran only offline, against stand-ins for gcloud and curl ([VERIFICATION.md](VERIFICATION.md#not-yet-measured-live) names them). [MIGRATION.md](MIGRATION.md#v31-to-v32) lists every change:
+
+| Change | Before (v3.1) | Now (v3.2) |
+|---|---|---|
+| **The example proxies** | Anyone who could reach them got the deployment service account's Vertex AI access, any path included | An API key is required (`deploy.sh` makes one), and the LLM example forwards only model calls in its own project |
+| **Field limits** | User ids, model names and agent ids were held to 100 characters, but Prisma AIRS counts user ids and model names in bytes and answers HTTP 400 over 100, so a non-ASCII user id or model name that went out at more than that got its request refused (or passed unscanned with `onScanError=allow`) | Held to 100 UTF-8 bytes, and headers are read back as UTF-8 (Apigee hands them over as ISO-8859-1). A 400 that names a field of the scan request itself is never passed, whatever `onScanError` and `failOpen` say |
+| **Content size** | `maxScanChars` up to 2,097,152 characters, which Prisma AIRS refused for text with multi-byte characters | Also at most 2,097,152 UTF-8 bytes per field, Prisma AIRS's own limit |
+| **Apigee's LLM proxies** | On a proxy declared `<ProxyOperationMode>LLM</ProxyOperationMode>`, a refusal reached the client as "Raising fault" | The LLM example carries a FaultRule that puts v3's message and scan ID into Apigee's answer, to copy into LLM proxies of your own ([Apigee's LLM proxies](#apigees-llm-proxies)) |
+| **Flow hooks** | Every proxy in the environment ran part of v3, and an unreadable `airs_hook` passed listed routes unscanned | Only the listed base paths enter v3, and an unreadable `airs_hook` refuses them |
+| **Regions** | The FedRAMP Moderate host was refused | Every host pan.dev lists, and a config map default (`AIRS_ENDPOINT` in `deploy.sh`) |
+| **Responses API** | Programmatic tool calling results never scanned; generated images and inline Office files read as text | Read as tool text; images and Office files left out as binary |
+| **Anthropic's MCP connector** | The remote server's tool list (`mcp_tool_listing`) not scanned on requests | Scanned as tool text |
+| **Streaming switches** | Only `"stream": true` and `alt=sse` written exactly | Every spelling a model API reads as a stream |
+| **`deploy.sh`** | Passed gcloud's access token on curl's command line | Passes it in a file only you can read; takes a data-residency API host |
+
 ---
 
 ## Coverage
@@ -75,7 +92,7 @@ Upgrading from V2 takes a few steps, among them a service account and a key rota
 
 **Legend:** Yes: full support. Partial: supported, with the conditions in the description. No: not supported.
 
-[VERIFICATION.md](VERIFICATION.md) lists each claim and where it was measured: live on Apigee X with Gemini and Claude on Vertex AI, Vertex AI's OpenAI-compatible endpoint, an MCP server and a Prisma AIRS tenant, or in the offline unit suite. A Responses API endpoint was not available for the live tests, so some Responses API rows are unit-tested only; VERIFICATION.md names them.
+[VERIFICATION.md](VERIFICATION.md) lists each claim and where it was measured: live on Apigee X with Gemini and Claude on Vertex AI, Vertex AI's OpenAI-compatible endpoint, the Responses API on Meta's Muse, an MCP server and a Prisma AIRS tenant, or in the offline unit suite. Two Responses API reads that Muse can't produce, programmatic tool calling results and generated images, are unit-tested only; VERIFICATION.md names them.
 
 ---
 
@@ -97,14 +114,15 @@ Nothing the caller sends decides what gets scanned. No header switches scanning 
 ## Prerequisites
 
 - **Apigee X**, with an environment that allows shared flows and the JavaScript and ServiceCallout policies: Intermediate or Comprehensive. A Pay-as-you-go Base environment allows none of them.
-  - v3 was measured on runtime 1-18-0-apigee-8, on an evaluation organization ([VERIFICATION.md](VERIFICATION.md)).
+  - v3 was measured on runtime 1-18-0-apigee-8, and v3.2 on 1-18-0-apigee-11, both on evaluation organizations ([VERIFICATION.md](VERIFICATION.md)).
   - Not covered: Apigee hybrid, Apigee Edge, and the Apigee Extension Processor, where a ServiceCallout can't run.
 - **A service account** for the deployment. The SharedFlow's log step writes to Cloud Logging, so Apigee refuses to deploy it without one (`MISSING_SERVICE_ACCOUNT`). It needs:
   - `roles/logging.logWriter`;
-  - `roles/aiplatform.user`, for the LLM example's calls to Vertex AI.
+  - for the LLM example's calls to Vertex AI, `roles/aiplatform.user`, or better a custom role with only `aiplatform.endpoints.predict`, the permission a model call needs. `roles/aiplatform.user` can also read and delete Vertex AI resources, so in production give the example, or your own LLM proxy, its own service account with the narrow role, and the SharedFlow one with `roles/logging.logWriter` alone.
 
   Apigee's service agent (`service-<project number>` in `gcp-sa-apigee.iam.gserviceaccount.com`) needs `roles/iam.serviceAccountTokenCreator` on the account, so that Apigee can mint the account's tokens at runtime (Google's prerequisite for [Google authentication in Apigee](https://cloud.google.com/apigee/docs/api-platform/security/google-auth/overview)).
-- **Prisma AIRS:** an API key and a security profile (its name or its UUID). Keys are bound to a region: set `prismaAirsEndpoint` to that region's host.
+- **Prisma AIRS:** an API key and a security profile (its name or its UUID). Keys are bound to a region: if yours is not the US one, set `AIRS_ENDPOINT` in `deploy.sh` (the config map default every proxy uses), or `prismaAirsEndpoint` on a proxy, to that region's host ([pan.dev](https://pan.dev/prisma-airs/api/airuntimesecurity/airuntimesecurityapi/) lists them).
+- **Vertex AI**, for the LLM example: the Vertex AI API (`aiplatform.googleapis.com`) on in the project, and each model it calls enabled in Model Garden.
 - **To deploy with `deploy.sh`:** bash, `gcloud` signed in with Apigee admin rights on the organization, `curl`, `jq` and `zip`. Deploying with a service account also takes `iam.serviceAccounts.actAs` on that account, for example through `roles/iam.serviceAccountUser` (an owner of the project already has it).
 - **To run the unit tests:** Node.js. No packages, no network.
 
@@ -127,7 +145,7 @@ gcloud iam service-accounts add-iam-policy-binding "$SA" --project="$PROJECT" \
 
 ## Quick start
 
-Copy the settings file, fill in `PROJECT`, `ENV`, `SA`, `AIRS_TOKEN` and `AIRS_PROFILE`, and deploy. The file holds the Prisma AIRS key: keep it private and out of version control.
+Copy the settings file, fill in `PROJECT`, `ENV`, `SA`, `AIRS_TOKEN` and `AIRS_PROFILE` (and `AIRS_ENDPOINT` if your Prisma AIRS tenant is not in the US), and deploy. The file holds the Prisma AIRS key: keep it private and out of version control. Quote a value with spaces, as in any shell file.
 
 ```bash
 cp example.env .env
@@ -137,14 +155,15 @@ chmod 600 .env
 
 `deploy.sh`, in order:
 
-1. Creates the config map `airs-config` in the environment, encrypted, unless it exists, and writes its entries: `airs_token` (when `AIRS_TOKEN` is set) and `airs_profile`, and with an [OAuth 2.0 token](#oauth-20-tokens) `airs_bearer`, then `airs_auth_mode`. When that token replaces one already in the map and the mode switches to bearer, `airs_auth_mode` is written last, five minutes after the token. It never prints the key or the token.
+1. Creates the config map `airs-config` in the environment, encrypted, unless it exists, and writes its entries: `airs_token` (when `AIRS_TOKEN` is set), `airs_profile`, `airs_endpoint` (when `AIRS_ENDPOINT` is set), and with an [OAuth 2.0 token](#oauth-20-tokens) `airs_bearer`, then `airs_auth_mode`. When that token replaces one already in the map and the mode switches to bearer, `airs_auth_mode` is written last, five minutes after the token. It never prints the key or the token.
 2. Imports the SharedFlow as a new revision of `PANW-AIRS` (or of `SHAREDFLOW_NAME`) and deploys it with the service account.
 3. Imports and deploys the example proxies named in `EXAMPLES` (`llm` by default), with the same service account.
 4. Waits until each deployment reports READY, up to five minutes each, and stops if one reports ERROR.
-5. With `HOOK_ROUTES` set, sets up the [flow hooks](#flow-hooks) after the SharedFlow and before the example proxies; or last, five minutes after a new token that replaced one, when their settings switch to bearer mode.
-6. With `APIGEE_HOST` set and `llm` in `EXAMPLES`, prints smoke-test commands for the LLM example.
+5. v3.2: gives the examples' callers an API key: an API product with the deployed examples (`EXAMPLE_PRODUCT`), a developer (`EXAMPLE_DEVELOPER`) and an app (`EXAMPLE_APP`), each created when missing. A new app's key is saved, as the header line `x-api-key: <key>`, to `EXAMPLE_KEY_FILE` (readable by you alone), for `curl -H @file`; it is never printed. Keys can take a minute to start working.
+6. With `HOOK_ROUTES` set, sets up the [flow hooks](#flow-hooks) after the SharedFlow and before the example proxies; or last, five minutes after a new token that replaced one, when their settings switch to bearer mode.
+7. With `APIGEE_HOST` set and `llm` in `EXAMPLES`, prints smoke-test commands for the LLM example.
 
-It asks `gcloud` for a fresh access token before each call. If `gcloud` gives none, it stops and asks you to run `gcloud auth login`.
+It asks `gcloud` for a fresh access token before each call and hands it to curl in a file only you can read, never on a command line. If `gcloud` gives none, it stops and asks you to run `gcloud auth login`.
 
 Run it again to change the key or the profile, or to deploy a new revision: it rewrites its entries (`airs_hook` too, with `HOOK_ROUTES`) and deploys with `override=true`. `./deploy.sh -h` lists the options.
 
@@ -155,11 +174,15 @@ Run it again to change the key or the profile, or to deploy a new revision: it r
 | `SA` | `--sa=EMAIL` | (required) | The service account the SharedFlow and the example proxies run as |
 | `AIRS_TOKEN` | none | (required, unless `AIRS_AUTH_MODE=bearer`) | The Prisma AIRS API key, written as `airs_token` whenever it is set (leave it empty for the OAuth token alone). Accepted only from the env file or the environment: `--airs-token` on the command line is refused, because other users of the machine could see it. The script hands the key on to jq and curl the same way, never on their command lines, and never prints it |
 | `AIRS_PROFILE` | `--airs-profile=NAME` | (required) | The security profile: its name or its UUID |
+| `AIRS_ENDPOINT` | `--airs-endpoint=HOST` | none | v3.2: your Prisma AIRS region's API host, when it isn't the US one, such as `service-de.api.aisecurity.paloaltonetworks.com`, written as the config map entry `airs_endpoint`: the endpoint of every proxy that sets no `prismaAirsEndpoint`. Checked as v3 checks `prismaAirsEndpoint`. Unset leaves the entry as it is |
 | `ORG` | `--org=NAME` | `PROJECT` | The Apigee organization, if it isn't the project id |
+| `APIGEE_API_HOST` | `--api-host=HOST` | `apigee.googleapis.com` | v3.2: the Apigee API host. For an organization with data residency, `CONTROL_PLANE_LOCATION-apigee.googleapis.com` (data residency at rest) or `apigee.CONTROL_PLANE_LOCATION.rep.googleapis.com` (advanced). Evaluation organizations have no data residency |
 | `KVM_NAME` | `--kvm-name=NAME` | `airs-config` | The config map's name. The SharedFlow's copy is changed to match |
 | `SHAREDFLOW_NAME` | `--sharedflow-name=NAME` | `PANW-AIRS` | The SharedFlow's name. The example proxies' FlowCallouts follow it |
 | `EXAMPLES` | `--examples=LIST` | `llm` | The example proxies to deploy: `llm`, `mcp`, `llm,mcp` or `none` |
 | `LLM_PROXY_NAME`, `MCP_PROXY_NAME` | none | `airs-llm-guard`, `airs-mcp-guard` | The example proxies' names |
+| `EXAMPLE_PRODUCT`, `EXAMPLE_DEVELOPER`, `EXAMPLE_APP` | none | `airs-examples`, `airs-examples@example.com`, `airs-examples-app` | v3.2: the API product, developer and app the examples' API key belongs to, created when missing. The product is updated to cover every example this run deploys |
+| `EXAMPLE_KEY_FILE` | none | `./airs-example-client.hdr` | v3.2: where a new app's key is saved, as the header line `x-api-key: <key>`, readable by you alone. It is a live key: keep it out of version control (this folder's `.gitignore` leaves out `*.hdr`). An app that already exists keeps its key: find it in the Apigee console under Distribution, Apps |
 | `MCP_URL` | `--mcp-url=URL` | (required with `mcp`) | The MCP server the MCP example forwards to: `https://host[:port][/path]`, with no query string |
 | `APIGEE_HOST` | `--host=HOST` | none | Your environment group's host name, to print smoke-test commands |
 | `SMOKE_MODEL` | none | `gemini-3.8-flash` | The Gemini model the smoke tests name |
@@ -170,30 +193,48 @@ Run it again to change the key or the profile, or to deploy a new revision: it r
 | `HOOK_SETTINGS` | `--hook-settings=JSON` | `{}` | Settings for those routes, a JSON object of names and values |
 | `HOOK_ATTACH` | `--hook-attach=yes\|no` | `yes` | `no` writes `airs_hook` and deploys the hook SharedFlows without attaching them, for hook points that hold a SharedFlow of yours |
 
-Options on the command line override the env file. `KVM_NAME`, `SHAREDFLOW_NAME`, `LLM_PROXY_NAME` and `MCP_PROXY_NAME` take letters, digits, `.`, `_` and `-` only.
+Options on the command line override the env file. `KVM_NAME`, `SHAREDFLOW_NAME`, `LLM_PROXY_NAME`, `MCP_PROXY_NAME`, `EXAMPLE_PRODUCT` and `EXAMPLE_APP` take letters, digits, `.`, `_` and `-` only, and `AIRS_PROFILE` can't stay `example.env`'s placeholder.
 
 ### The example proxies
 
 | Proxy | Base path | Forwards to | For |
 |---|---|---|---|
-| [`airs-llm-guard`](examples/airs-llm-guard/apiproxy/) | `/airs-llm` | `https://aiplatform.googleapis.com`, with a Google access token for the deployment's service account | Gemini, Claude on Vertex, and Vertex AI's OpenAI-compatible endpoint |
+| [`airs-llm-guard`](examples/airs-llm-guard/apiproxy/) | `/airs-llm` | `https://aiplatform.googleapis.com`, with a Google access token for the deployment's service account | Gemini, Claude on Vertex, Vertex AI's OpenAI-compatible endpoint, and the Responses API of Muse and OpenAI's models |
 | [`airs-mcp-guard`](examples/airs-mcp-guard/apiproxy/) | `/airs-mcp` | `MCP_URL` | An MCP server over Streamable HTTP, set to reply in JSON |
 
 Both examples:
 
+- v3.2: let in only callers with an API key of an app on their API product (`VA-AirsClientKey`), sent as `x-api-key`, `x-goog-api-key` or `Authorization: Bearer`, read in that order. A missing or wrong key gets HTTP 401. The header that carried the key is removed before the call goes on, so the backend never sees it ([SDKs through the LLM example](#sdks-through-the-llm-example) shows where each SDK puts it);
 - set the main settings, each at its default, in `AM-AirsSettings`, in the ProxyEndpoint request PreFlow, so you can see and change them;
 - call the request leg from the TargetEndpoint PreFlow and the reply leg from the ProxyEndpoint response PreFlow;
-- set `io.timeout.millis` to 120000.
+- set `io.timeout.millis` to 120000, and check the backend's certificate (`SSLInfo` with `Enforce`).
 
-The MCP example also counts every status as success on its TargetEndpoint (`success.codes`), so an MCP server's 4xx or 5xx reply reaches the reply leg and is scanned.
+The LLM example forwards only `POST` model calls in its own project, on Vertex AI paths that start `/v1/projects/<project id>/locations/<location>/`: Gemini's `generateContent`, `streamGenerateContent` and `countTokens`, Claude on Vertex's `rawPredict` and `streamRawPredict`, `chat/completions` and `responses` on Vertex AI's OpenAI-compatible endpoint, and the Responses API of Meta's Muse and OpenAI's models (`publishers/meta/v1/responses` and `publishers/openai/v1/responses`). Anything else gets HTTP 404 from `RF-AirsNotFound`, whose message lists the same calls: for example, a call on API version `v1beta1`, a Vertex AI management call, or another project's path. `deploy.sh` writes your project id into the policy's condition. It also carries the FaultRule for [Apigee's LLM proxies](#apigees-llm-proxies), which changes nothing on a standard proxy.
+
+The MCP example also counts every status as success on its TargetEndpoint (`success.codes`), so an MCP server's 4xx or 5xx reply reaches the reply leg and is scanned. It adds no credential of its own toward the MCP server: if your server needs one, add it on the TargetEndpoint.
 
 Clients reach the LLM example on Vertex AI's own paths, after the base path:
 
 - **Gemini:** `https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/publishers/google/models/gemini-3.8-flash:generateContent`, or `:streamGenerateContent`.
 - **Vertex AI's OpenAI-compatible endpoint:** base URL `https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/endpoints/openapi`, model `google/gemini-3.8-flash`. The OpenAI SDK adds `/chat/completions`.
 - **Claude on Vertex:** `.../publishers/anthropic/models/YOUR_CLAUDE_MODEL:rawPredict`, or `:streamRawPredict`.
+- **Meta's Muse, through the Responses API:** base URL `https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/publishers/meta/v1`, model `muse-ember-1.1`. The OpenAI SDK adds `/responses`. OpenAI's models on Vertex AI are at `.../locations/global/publishers/openai/v1/responses`, which the example forwards too; they need access that OpenAI grants, so the lab ran that path only as far as Vertex AI. Google's US endpoint for them is on another host, which the example doesn't call: its TargetEndpoint URL is `https://aiplatform.googleapis.com`.
 
 Here `apigee.example.com` stands for your environment group's host name (`APIGEE_HOST`) and `your-gcp-project-id` for your project.
+
+#### SDKs through the LLM example
+
+Each SDK takes the example's API key where it would send its credential. Each row was run through v3.2's example on 11 December 2026 ([VERIFICATION.md](VERIFICATION.md), EX1 to EX13, CX1 to CX9 with Claude Haiku 5.5, and MX1 to MX6 with Muse Ember 1.1):
+
+| SDK (Python) | Settings | Tested |
+|---|---|---|
+| OpenAI | `OpenAI(base_url="https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/endpoints/openapi", api_key=<key>)`, model `google/gemini-3.8-flash` | Answer, stream, block |
+| OpenAI, Responses API on Muse | `OpenAI(base_url="https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/publishers/meta/v1", api_key=<key>)`, then `client.responses.create(model="muse-ember-1.1", store=False, ...)` | Answer, stream, a reply blocked plain and streamed, a function call, and a tool output blocked before the model |
+| Google Gen AI | `genai.Client(vertexai=True, project="your-gcp-project-id", location="global", credentials=google.oauth2.credentials.Credentials(token=<key>), http_options=types.HttpOptions(base_url="https://apigee.example.com/airs-llm/", api_version="v1"))` | Answer, stream, block |
+| Google Gen AI, with Google credentials | The same without `credentials`, and `headers={"x-goog-api-key": <key>}` in `HttpOptions`. The SDK still needs Google credentials of its own; the proxy replaces its token | Answer |
+| Anthropic on Vertex AI | `AnthropicVertex(project_id="your-gcp-project-id", region="global", access_token=<key>, base_url="https://apigee.example.com/airs-llm/v1")` | Answer, stream, a reply blocked plain and streamed, a tool round trip, `count_tokens`, and blocks before the model |
+
+Three settings fail: the Gen AI SDK's default API version, `v1beta1`, gets HTTP 404 (set `api_version="v1"`); `AnthropicVertex` with a placeholder `access_token` gets HTTP 401, because a lone `Authorization: Bearer` is read as the API key; and the plain Anthropic SDK calls `/v1/messages`, which the example answers with HTTP 404, since it forwards Vertex AI's paths only.
 
 For the MCP example, set `MCP_URL` to the server's base URL and point MCP clients at `https://apigee.example.com/airs-mcp/mcp`: a path suffix that ends in `/mcp` marks the route as MCP. If the server's endpoint isn't at `/mcp`, set `MCP_URL` to its full URL, point clients at `https://apigee.example.com/airs-mcp` with nothing after the base path (Apigee appends the path suffix to `MCP_URL`), and add `<Parameter name="apiFormat">mcp</Parameter>` to both of the example's FlowCallouts.
 
@@ -275,7 +316,7 @@ v3 reads each setting from the flow variable of that name, and in [hook mode](#f
 | `type` (FlowCallout parameter) | `user-prompt` | `user-prompt`, `response-prompt`, `both`, exactly as written | The leg. `user-prompt` scans the request before it is forwarded. `response-prompt` scans the reply before it reaches the client, with the prompt as context. `both`, on the reply leg, judges the prompt and the reply together, so a detection in either blocks the reply; the prompt has reached the model by then. On MCP, the request's own scans run first, then the reply's, all in the 8 scan slots (a request with no body, such as a `GET` or a `DELETE`, has none): a request tool event that the reply's tool event repeats within `maxScanChars` is judged once, and a batch of 5 text requests needs 10 scans, so it is refused, or with `onScanError=allow` the request scans past the slots pass unscanned, logged. Any other value refuses, and so does a value that names the other leg |
 | `apiFormat` (FlowCallout parameter) | unset | `openai-chat`, `openai-responses`, `anthropic`, `gemini`, `mcp` | The API, for a route whose path suffix doesn't name it. Used only when the path doesn't decide. `mcp` also makes the route an MCP route, so that a refusal with no JSON-RPC body to go by is a JSON-RPC error, and a GET for an event stream gets 405 |
 | `scanType` | unset | `prompt`, `response`, `both` | V2's form of `type`, read only when `type` is unset. It must match the leg too |
-| `failOpen` | `false` | `true`, `false` | What happens when Prisma AIRS gives no verdict: no answer within 5 seconds, a refused connection or certificate, an HTTP status other than 200, 400 or 413, or a 200 without a clean `allow` or `block`. `false` refuses. **`true` lets the content pass unscanned**, logged |
+| `failOpen` | `false` | `true`, `false` | What happens when Prisma AIRS gives no verdict: no answer within 5 seconds, a refused connection or certificate, an HTTP status other than 200, 400 or 413, or a 200 without a clean `allow` or `block`. `false` refuses. **`true` lets the content pass unscanned**, logged. v3.2: a 400 that names a field of the scan request itself is refused either way, since those fields come from the client |
 | `onScanError` | `block` | `block`, `allow` | What happens to content v3 can't inspect: an endpoint it doesn't read, a body that isn't JSON or isn't the shape its path names, duplicate keys, a body the flow can't see, a body or scan text over the size limits, an LLM request with nothing v3 can read, an event-stream reply, an MCP batch over `mcpBatchLimit`, an MCP leg that needs more than 8 scans, a body on an MCP route that isn't JSON-RPC, a WebSocket upgrade, an ambiguous path, or an HTTP 400 or 413 from Prisma AIRS. `block` refuses. **`allow` lets all of it pass unscanned**, logged; content over `maxScanChars` then passes with no scan at all, unless `truncationFailClosed=false`, which still scans part of it. On an MCP leg of several scans, a gap counts for its own scan only: `allow` lets that scan pass unscanned and the others still run, and past 8 scans the first 8 still run |
 | `failClosedOnUnknown` | unset (refuses, as `true` does) | `true`, `false` | V2's setting, still read. `true` is the same as `onScanError=block`. **`false` lets requests to endpoints v3 doesn't read, and their replies, pass unscanned**, logged; a path with a trailing slash counts as such an endpoint. A body v3 can't read at an endpoint it does read is still refused, and so is a body on an MCP route that isn't a JSON-RPC message or batch. When both are set, `onScanError` wins |
 | `scanMessageRoles` | `user` | a comma-separated list of `user`, `tool`, `system`, `developer`, `assistant` | What the request leg reads besides user turns and tool results, which it always reads. `system` (or `developer`) adds system text: system and developer messages, Anthropic's top-level `system`, Gemini's `systemInstruction` and the Responses API's `instructions`. A message with role `system` inside Anthropic's `messages` is read like a user turn, whatever this setting says. `assistant` adds the assistant's earlier turns, its tool calls and a prefill. Any other word refuses |
@@ -285,11 +326,11 @@ v3 reads each setting from the flow variable of that name, and in [hook mode](#f
 | `blockStatus` | `native` | `native`, or an HTTP status from 100 to 599 | `native` keeps v3's own statuses: HTTP 200 in the client's format for every API it reads (see [What clients see](#what-clients-see)). A status forces that code on every refusal to an LLM client that doesn't stream. It never applies to MCP, to a streaming client, or to an endpoint v3 doesn't read |
 | `currentProfile` | the config map's `airs_profile` | a profile name, or its UUID | The security profile for LLM and MCP text scans. A UUID is sent as `profile_id`, anything else as `profile_name` |
 | `toolProfile` | the profile above | a profile name, or its UUID | The profile for MCP tool events: `tools/call`, and the answer to `tools/list` |
-| `prismaAirsEndpoint` | `service.api.aisecurity.paloaltonetworks.com` | `service.api.aisecurity.paloaltonetworks.com`, or `service-XX.api.aisecurity.paloaltonetworks.com` where `XX` is a two-letter region code, such as `de` | The Prisma AIRS host for your key's region. A host name only, with no scheme or path. Any other host refuses, so the key can't be sent anywhere else |
+| `prismaAirsEndpoint` | the config map's `airs_endpoint`, else `service.api.aisecurity.paloaltonetworks.com` | `service.api.aisecurity.paloaltonetworks.com` (US), `service-XX.api.aisecurity.paloaltonetworks.com` where `XX` is a two-letter region code (`de`, `in`, `sg`, `nl`, `jp`, `gb`), or `service-frmod.api.aisecurity.paloaltonetworks.com` (FedRAMP Moderate) | The Prisma AIRS host for your key's region. A host name only, with no scheme or path. Any other host refuses, so the key can't be sent anywhere else |
 | `prismaAirsAuthMode` | the config map's `airs_auth_mode`, else `apikey` | `apikey`, `bearer` (spaces around it and letter case ignored) | v3.1: how v3 authenticates to Prisma AIRS. `apikey` sends the key in `x-pan-token`; `bearer` sends the config map's `airs_bearer` as `Authorization: Bearer`, and never the key. See [OAuth 2.0 tokens](#oauth-20-tokens) |
 | `appName` | `Gateway` | 1 to 64 letters, digits, spaces, `.`, `_` or `-` | Sent as `app_name`: `Apigee-<appName>` |
-| `agentId` | the request's `X-Agent-ID` header, else `x-claude-code-agent-id` | up to 100 characters | Sent as `agent_meta.agent_id`. A longer value is left out |
-| `agentVersion` | unset | text; the first 100 characters are sent | Sent as `agent_meta.agent_version`, with `agentId` |
+| `agentId` | the request's `X-Agent-ID` header, else `x-claude-code-agent-id` | up to 100 UTF-8 bytes, no control characters | Sent as `agent_meta.agent_id`. A longer value is left out (v3's own limit: Prisma AIRS accepted an `agent_id` of 101 characters) |
+| `agentVersion` | unset | text; the first 100 UTF-8 bytes are sent | Sent as `agent_meta.agent_version`, with `agentId` |
 | `airsDescriptions` | V2's texts | a JSON object that maps a detection name to its text | The text that names a detection in a block message, for example `{"dlp":"Sensitive data detected"}`. The names are `url_cats`, `dlp`, `injection`, `toxic_content`, `malicious_code`, `agent`, `topic_violation`, `db_security` and `ungrounded` |
 | `mcpBatchLimit` | `8` | a whole number from 1 to 8 | The most messages an MCP batch may hold. A larger batch is refused before any scan, as content v3 can't inspect (`onScanError`); on a proxy that calls v3 on its reply leg only, its reply is withheld. At most 8, the SharedFlow's scan slots (see [MCP messages](#mcp-messages)) |
 | `allowOpenStreams` | `false` | `true`, `false` | **`true` lets an MCP GET for an event stream, and an MCP reply sent as an event stream, pass unscanned**, logged: only on an MCP route (a path ending in `/mcp` or `/mcp/`, or `apiFormat=mcp`) or to a JSON-RPC request at a path that names no API v3 reads, and only when the request is all JSON-RPC, so an LLM body dressed as JSON-RPC opens nothing. A GET for an event stream needs an MCP route. `false` answers the GET with 405 and withholds the reply. See [MCP messages](#mcp-messages) |
@@ -310,9 +351,10 @@ The SharedFlow reads its entries from the environment's config map `airs-config`
 |---|---|
 | `airs_token` | The Prisma AIRS API key. It is read into `private.airs3_token`, which Apigee's Debug view never shows, and sent only to Prisma AIRS, in `x-pan-token`. Not needed in bearer mode |
 | `airs_profile` | The default security profile, by name or UUID. `currentProfile` overrides it |
-| `airs_hook` | Only for [flow hooks](#flow-hooks): JSON, `{"routes": [base paths], "settings": {name: value}}` |
+| `airs_hook` | Only for [flow hooks](#flow-hooks): JSON, `{"routes": [base paths], "settings": {name: value}}`. v3.2: the routes also sit in the hook SharedFlows' condition, which `deploy.sh` writes from the same `HOOK_ROUTES`, so change them by rerunning `deploy.sh`: a route added to this entry alone never reaches v3 |
 | `airs_bearer` | v3.1: the [OAuth 2.0 token](#oauth-20-tokens), used only in bearer mode. It is read into `private.airs3_bearer`, which Debug never shows, and sent only to Prisma AIRS, as `Authorization: Bearer` |
 | `airs_auth_mode` | v3.1: `apikey` or `bearer`, the mode of every proxy that sets no `prismaAirsAuthMode`. Any other value refuses every such proxy's requests |
+| `airs_endpoint` | v3.2: the Prisma AIRS host of every proxy that sets no `prismaAirsEndpoint` (`deploy.sh`'s `AIRS_ENDPOINT`). A value v3 doesn't accept as a Prisma AIRS host refuses every such proxy's requests, naming the entry |
 
 Each runtime instance keeps an entry it has read for 300 seconds, so a changed or removed entry can take up to five minutes to reach every request, and a new revision doesn't make it sooner; an entry added where none was is read at once. A missing profile, in API-key mode a missing key, or in bearer mode a missing or malformed token, refuses every request, whatever `failOpen` says. The key and the token are read from the map alone: a proxy's own variable of either name is emptied first.
 
@@ -371,6 +413,16 @@ MCP refusals stay inside the protocol, so the session survives:
 {"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"Request blocked by Prisma AIRS security policy. Sensitive data (PII, credentials, secrets) detected. Scan ID: <scan id>."}}
 ```
 
+### Apigee's LLM proxies
+
+Since runtime 1-18-0-apigee-11, a proxy declared `<ProxyOperationMode>LLM</ProxyOperationMode>` (which Apigee's LLM proxy wizard adds) gets "LLM response formatting": Apigee replaces the body of every response it generates, v3's refusals included, with the provider's own envelope. Measured on 1-18-0-apigee-11 with a Gemini target (VERIFICATION.md, 11 December 2026):
+
+- **Without help,** a v3 refusal reached the client as HTTP 200 with `{"error":{"code":500,"message":"Raising fault. Fault name : RF-Airs3Block","status":"INTERNAL"}}`: still refused, but with neither v3's message nor the scan ID, and a streaming client got that JSON, not a stream. The `x-airs-*` headers stay.
+- **With the FaultRule the LLM example carries** (`policies/AM-AirsLlmRefusal.xml`, an AssignMessage with `<LLMResponse>`, run on a v3 refusal by a FaultRule in both endpoints), the same refusal carries v3's message and scan ID: `{"error":{"code":500,"message":"Request blocked by Prisma AIRS security policy. Sensitive data (PII, credentials, secrets) detected. Scan ID: <scan id>.","status":"INTERNAL"}}`. Apigee keeps its error envelope for a refusal whatever status the step sets, so an SDK may raise it as an error rather than read it as an answer.
+- **On a proxy without the element,** the FaultRule changes nothing (measured).
+
+For an LLM-mode proxy of your own, copy `AM-AirsLlmRefusal.xml` and the FaultRule, `airs3.blockReady = "true"`, into both endpoints. v3 puts the message clients read in `airs3.blockMessage`. Or leave the element out: Google documents that a proxy without it behaves as a standard REST proxy.
+
 ---
 
 ## What v3 reads
@@ -398,7 +450,8 @@ v3 knows the API by the end of the path suffix. The query string doesn't count.
 By default v3 reads:
 
 - every user turn, not only the newest. A conversation may end with anyone's message;
-- every tool result, in every turn: OpenAI `role: tool` messages, Anthropic `tool_result` blocks and server tool results (web fetch, web search, code execution, MCP), Gemini `functionResponse` parts and code-execution results, and Responses API tool output items;
+- every tool result, in every turn: OpenAI `role: tool` messages, Anthropic `tool_result` blocks and server tool results (web fetch, web search, code execution, MCP), Gemini `functionResponse` parts and code-execution results, and Responses API tool output items, among them a programmatic tool call's `program_output` result (v3.2; an output item is never dropped, whatever members it holds);
+- the tool list Anthropic's MCP connector records in an assistant turn (`mcp_tool_listing`), as tool text, so the defaults scan it (v3.2);
 - text inside parts: Anthropic documents and search results, inline files and data URIs that carry text, a Chat Completions message's `name`, and a Responses API stored prompt's `variables`;
 - keys as well as values inside tool arguments and results;
 - the JSON of images, audio and files, with their bytes left out (see [Bytes](#bytes)).
@@ -418,7 +471,8 @@ On the reply leg, v3 reads:
 - the tool calls it makes, with their arguments;
 - refusals, reasoning text and summaries, and audio transcripts;
 - the sources it cites: Anthropic citations, Chat Completions and Responses API annotations, Azure OpenAI's On Your Data `context`, and Gemini's grounding, citation and URL-context metadata;
-- Anthropic server tool results and Gemini code-execution results.
+- Anthropic server tool results and Gemini code-execution results;
+- Responses API output items: a programmatic tool call's `program_output`, and an image generation call's revised prompt (its image is left out as bytes, an SVG read as text).
 
 On LLM traffic, the prompt, as it was forwarded (masked, if v3 masked it), goes with the reply as context, in the same `contents` entry. Prisma AIRS judges only the last entry of `contents` (K3, K4), so v3 always sends one.
 
@@ -462,6 +516,7 @@ Bytes are judged by what they carry:
 - **A provider's inline file** (Gemini `inlineData`, an Anthropic base64 source, an MCP image, audio or blob) is decoded and scanned as text when its media type is text or its bytes are valid UTF-8. Otherwise only its bytes are left out: its name, media type and URL are still scanned.
 - **A data URI** that carries text, base64 or not, is scanned as that text. One whose bytes are binary is scanned as written, except that bytes starting with a known file signature are left out in LLM traffic and in what an MCP client sends.
 - **Long base64 under a data key** (`data`, `file_data`, `b64_json`, `bytes`, `image_data`, `audio_data`, `blob`) is left out only when its bytes aren't UTF-8 and start with a known binary file signature, such as an image's, a PDF's or an archive's.
+- **A text media type** is judged on the whole subtype (v3.2): `text/*`; JSON, XML, YAML and CSV, alone (`application/json`), with an `x-` prefix (`application/x-csv`) or as a `+json`-style suffix; JSON Lines, JSON text sequences and XML DTDs; scripts, SQL, GraphQL, TOML, SVG and forms. Office files (`application/vnd.openxmlformats-officedocument...`) are zip archives, so their bytes are left out like any binary file's, although the name holds `xml`.
 - **An MCP icon's data URI** is left out; an icon given as a link is scanned.
 - **Every other string** is scanned as written, however binary it looks.
 
@@ -473,7 +528,8 @@ Bytes are judged by what they carry:
 
 | What | Why |
 |---|---|
-| Text inside images, audio and PDFs | Prisma AIRS scans text. The part's JSON is scanned, without its bytes |
+| Text inside images, audio, PDFs and Office files | Prisma AIRS scans text. The part's JSON is scanned, without its bytes |
+| Content the provider reads by reference: an OpenAI `file_id` or file search over a vector store, a Gemini `fileData.fileUri` or `cachedContent`, an Anthropic Files API `file_id` | Only the reference passes through the proxy; the provider fetches the content itself. Scan uploaded documents where they are uploaded |
 | Tool definitions on LLM requests (`tools`, Gemini `functionDeclarations`) | A poisoned tool description is caught where its MCP `tools/list` reply passes through v3 as JSON |
 | System and assistant text, by default | The one default that leaves text unscanned. `scanMessageRoles` adds it |
 | Anthropic's encrypted content (`redacted_thinking`, `encrypted_*` values) | Only Anthropic can read it |
@@ -497,7 +553,7 @@ Bytes are judged by what they carry:
 | An MCP event-stream reply | Withheld, or with `allowOpenStreams=true` passed unscanned: see [MCP messages](#mcp-messages) |
 | An MCP batch over `mcpBatchLimit`, or an MCP leg that needs more than 8 scans | The SharedFlow has 8 scan slots: see [MCP messages](#mcp-messages) |
 | A body on an MCP route that isn't a JSON-RPC message or batch, such as an array that mixes messages with anything else | It can't be read as MCP, so `failClosedOnUnknown=false` doesn't open it |
-| An HTTP 400 or 413 from Prisma AIRS, such as its answer to a prompt over 2,097,152 characters (L10) | Prisma AIRS refused the scan request, so v3 counts it as content that can't be inspected, never as an outage, whatever the cause. A fail-open proxy still refuses it |
+| An HTTP 400 or 413 from Prisma AIRS, such as its answer to a prompt over 2,097,152 UTF-8 bytes (L10) | Prisma AIRS refused the scan request, so v3 counts it as content that can't be inspected, never as an outage. A fail-open proxy still refuses it. v3.2: a 400 whose message names one of the scan request's own fields (an id or a metadata value over its limit, or a malformed request) is a scanner failure instead, and neither `onScanError=allow` nor `failOpen=true` lets it through, since those fields come from the client. v3 holds each field to the limit Prisma AIRS answers with 400, so no client input is known to reach it (measured 11 December 2026) |
 
 **Passed, each with a log line:**
 
@@ -517,8 +573,8 @@ On runtime 1-18-0-apigee-8 the response flow runs and sees an event-stream reply
 
 | Call | v3 forwards |
 |---|---|
-| `stream: true` (Chat Completions, Responses API, Anthropic Messages) | `stream: false`; for the two OpenAI APIs, without `stream_options` |
-| Gemini `:streamGenerateContent?alt=sse` | `:generateContent`, without `alt` |
+| `stream: true` (Chat Completions, Responses API, Anthropic Messages); v3.2: any `stream` value but `false`, `null`, `0` and the words a lenient server reads as false (`"false"`, `"0"`, `"no"`, `"off"`), such as `"true"` or `1` | `stream: false`; for the two OpenAI APIs, without `stream_options` |
+| Gemini `:streamGenerateContent?alt=sse`; v3.2: also `$alt=sse` and `%24alt=sse`, the value in any letter case or percent-encoding | `:generateContent`, without any `alt` or `$alt` |
 | Claude on Vertex `:streamRawPredict` | `:rawPredict` |
 
 The model then answers in JSON. v3 scans the whole reply and sends it back as one burst of the client's own stream: Chat Completions chunks, Responses API events, Anthropic events, or one Gemini event. A Gemini `:streamGenerateContent` call without `alt=sse` is left as it is: it answers with a JSON array, which the flow reads whole (L1), and a refusal is a JSON array too.
@@ -555,6 +611,8 @@ A reply whose stream v3 turned off arrives as JSON, so it can be masked, and is 
 ## The size limit
 
 `maxScanChars`, 100,000 characters by default and at most 2,097,152, bounds the text one scan holds. A leg makes one scan, except on MCP, where each of a leg's scans has its own limit (see [MCP messages](#mcp-messages)).
+
+v3.2: each field of a scan (the prompt, the reply) also stays within 2,097,152 UTF-8 bytes, Prisma AIRS's own limit, which it counts in bytes although its message says characters (measured 11 December 2026: 1,100,000 two-byte characters refused, two fields of 2,000,000 plain characters each accepted). Text over it counts as over the limit, as text over `maxScanChars` does, and a cut keeps whole characters.
 
 - **What counts:** on the request leg, every user turn and every tool result together, plus the roles you add; on the reply leg, the reply's text. The prompt that goes with a reply as context doesn't count; v3 sends at most its newest `maxScanChars` characters.
 - **Over the limit:** refused without a scan (`truncationFailClosed=true`). With `truncationFailClosed=false`, v3 scans the newest part of a request, or the first part of a reply, lets the rest through unscanned, logged, and never masks: where Prisma AIRS would mask, the content is blocked instead ([Masking](#masking)).
@@ -604,6 +662,7 @@ The blocked smoke test below logs a line of this form:
 | `masked` | `true` when v3 wrote a masked copy back |
 | `destreamed` | The kind of stream v3 turned off, if any |
 | `ms` | Milliseconds from the start of the leg to the log step |
+| `settings_unknown` | v3.2, only when there are any: names in `airs_hook`'s settings v3 doesn't know, such as a misspelt setting, comma-separated (at most 5). They take no part |
 | `note` | Why a leg passed, failed open or was refused, or that its scan was cut, in words: "a request with no body passes", "failed open: ...", "gap allowed: ...", "monitor mode, gap not enforced: ...", "a batch of 3 messages", "an open stream passes unscanned (allowOpenStreams)", "scanned the newest 100000 characters" (a request; a reply, and MCP text, say "the first"). A refusal before any scan has the client's message, which holds no content, header or key, at most a limit's number. On an MCP leg of several scans, what the scan step logged (a part cut, or passed unscanned) comes first, then the verdict's reason |
 
 **Replies outside 2xx:** with Apigee's default `success.codes`, a 4xx or 5xx target reply runs the error flow, so v3's reply leg doesn't run and writes no line, and an MCP server's error reply reaches the client unscanned. On an MCP proxy, count them as success on the TargetEndpoint, `<Property name="success.codes">1xx,2xx,3xx,4xx,5xx</Property>`, as the example proxy does: the reply leg then runs and scans the MCP error reply (measured, L16). An LLM reply outside 2xx passes unscanned, logged: no provider puts model text into an error reply (A31). Apigee then no longer treats them as errors: it raises no fault for them, so FaultRules, and anything else keyed on target faults, don't see them, and the proxy's other response steps run on them too.
@@ -618,7 +677,7 @@ Four settings from MuleSoft's policy, each off by default.
 
 - **Monitor mode** (`enforcementMode=monitor`), for a first rollout: v3 scans as usual and logs what it would have done, but nothing is refused or masked, an MCP GET for an event stream isn't answered 405, and every scan of a leg runs (an MCP part v3 can't inspect is passed over, logged, and the rest scanned). Streaming is still turned off on the way to the model and back on for the client, so replies are read, whatever let the leg pass. A value of `enforcementMode` itself that v3 can't read refuses, so the mode is never guessed. It takes any letter case, as v3's other choices do (MuleSoft takes only lowercase).
 - **A retry** (`scanRetries=1`): one more call after no answer, HTTP 429 or a 5xx; never after a verdict or any other 4xx. Each try can take 5 seconds, so on a leg of 8 scans an unreachable Prisma AIRS can add 80 seconds. The circuit breaker bounds that for later legs only: it is read once per leg, so the leg that meets the outage still makes its calls (MuleSoft asks it before each call).
-- **A circuit breaker** (`breakerFailures`, `breakerCooldownS`): after that many scanner failures in a row, Prisma AIRS isn't called for the cooldown, and each leg is a scanner failure that `failOpen` decides. After the cooldown, the next leg's calls are a trial: an answer closes it, a failure opens it again. With `failOpen=true` such a leg passes as any failure under `failOpen` does, streaming turned off and back on. Its state sits in the environment's cache under a hash of the endpoint and the key (in bearer mode, the token, so a renewed token starts with a closed breaker), so tenants never share one. It is read once per leg, and legs that run at once may count from the same state. A 400 or 413 (Prisma AIRS refusing the content) resets the count, where MuleSoft counts it as a failure: the state is shared by every proxy on the tenant, so one client's content would otherwise open it for all of them.
+- **A circuit breaker** (`breakerFailures`, `breakerCooldownS`): after that many scanner failures in a row, Prisma AIRS isn't called for the cooldown, and each leg is a scanner failure that `failOpen` decides. After the cooldown, the next leg's calls are a trial: an answer closes it, a failure opens it again. With `failOpen=true` such a leg passes as any failure under `failOpen` does, streaming turned off and back on. Its state sits in the environment's cache under a hash of the endpoint and the key (in bearer mode, the token, so a renewed token starts with a closed breaker), so tenants never share one. It is read once per leg, and legs that run at once may count from the same state. A 400 or 413 (Prisma AIRS refusing the content, or v3.2's 400 for the scan request's own fields) resets the count, where MuleSoft counts it as a failure: the state is shared by every proxy on the tenant, so one client's content would otherwise open it for all of them.
 - **A verdict cache** (`verdictCacheTtlS`): each allow is kept for the TTL under a SHA-256 of everything that can change it (the key or, in bearer mode, the token; the endpoint, the profile, the leg, the size settings and the text), so a repeated scan isn't sent again, and a renewed token starts with an empty cache. Blocks, failures and allows that carry a masked copy are never kept, and the cache is off with `applyDlpMasking=true`. A profile change in Strata Cloud Manager reaches cached text only when its entry expires. A scan answered from the cache leaves no new record in Prisma AIRS; v3's log line counts it in `cached`. Inside a SharedFlow the cache is shared by every proxy that calls it (L19); the key keeps tenants and profiles apart.
 - **Trust:** the config map, the verdict cache and the breaker's state belong to the environment. Any proxy deployed there can read the Prisma AIRS key and, whenever one is stored, the OAuth token, from the config map and write entries under v3's cache keys: an allow for text it chooses, or an open breaker. MuleSoft keeps both in each worker's memory. Deploy v3 only in an environment whose proxies, and whoever deploys them, you trust with the key and the token.
 
@@ -628,10 +687,11 @@ Four settings from MuleSoft's policy, each off by default.
 
 For proxies with no FlowCallout of their own, v3 can run from the environment's pre-target and post-target flow hooks. A hook passes no parameters, so two small SharedFlows ship beside v3, `PANW-AIRS-hook-request` and `PANW-AIRS-hook-response`, each a FlowCallout to v3 with one parameter, `hookMode`, that names the leg (`request` or `response`). A FlowCallout's parameters stay set after it returns (L6), so v3 clears `hookMode` at once and passes nothing else: a proxy's own variables keep their values.
 
-- **Which proxies:** only those whose base path the config map entry `airs_hook` lists, `{"routes": ["/airs-llm", "/airs-mcp"], "settings": {}}`, each exactly as the proxy's base path (no `/` at the end). Every other proxy in the environment passes untouched, with no log line. With no readable entry, nothing is scanned, and each run is logged. A listed proxy with no TargetEndpoint (one that reaches its model with its own ServiceCallout or JavaScript) runs neither hook (L20), so nothing scans it and no line says so: give it its own FlowCallouts.
+- **Which proxies:** only those whose base path the config map entry `airs_hook` lists, `{"routes": ["/airs-llm", "/airs-mcp"], "settings": {}}`, each exactly as the proxy's base path (no `/` at the end). Every other proxy in the environment passes untouched, with no log line. v3.2: `deploy.sh` also writes the same list into both hook SharedFlows as a condition on their FlowCallout, so no other proxy enters v3 at all, and a fault in v3 can never refuse an unrelated API; the FlowCallout then passes `hookGate=routes` too, and v3 clears it with `hookMode`.
+- **No readable `airs_hook`:** v3.2's hook SharedFlows, deployed by `deploy.sh`, refuse a listed route (`config`, naming the entry), so a config map that can't be read never lets AI traffic through unscanned (measured live). The hook SharedFlows as they ship in this folder, without the condition, keep v3.1's rule: nothing is scanned, and each run is logged. A listed proxy with no TargetEndpoint (one that reaches its model with its own ServiceCallout or JavaScript) runs neither hook (L20), so nothing scans it and no line says so: give it its own FlowCallouts.
 - **Settings:** from `airs_hook`'s `settings` alone, read as strictly as a proxy's, for every listed route: a flow variable a listed proxy sets, under any setting's name, takes no part. Values are JSON: text, numbers and booleans as written, and a JSON object where the setting is one (`airsDescriptions`). `settings` itself must be a JSON object; anything else refuses the listed routes, naming it.
 - **Never twice:** a leg a proxy's own FlowCallout already enforced a verdict on isn't scanned again by the hook, and the other way round, logged. A run that failed open, let a gap pass, scanned only part of the text (`truncationFailClosed=false`) or only monitored leaves the leg to the other, which scans it with its own settings, so the stricter of the two holds. When the earlier run put the reply back into the client's stream, the later one reads the reply as the earlier one did, the JSON it kept, unless something changed the reply in between; then it reads the event stream as it is and passes it as it is. The proxy's request-leg FlowCallout runs before the pre-target hook, and the post-target hook before the proxy's reply-leg FlowCallout. Two FlowCallouts on one leg still both scan.
-- **Deploying:** `HOOK_ROUTES=/airs-llm,/airs-mcp ./deploy.sh --env-file=.env` writes `airs_hook` (with `HOOK_SETTINGS`, a JSON object), deploys the two SharedFlows, and attaches them with `continueOnError=false`, the post-target hook first. A hook point holds one SharedFlow, and `deploy.sh` never replaces another one: it reads both hook points before anything else, and stops with nothing changed if either holds another SharedFlow. Then run it with `HOOK_ATTACH=no`: it writes `airs_hook` and deploys the two SharedFlows without attaching them, and you add a FlowCallout to `PANW-AIRS-hook-request` (or `-response`) to your SharedFlow on that point, and attach the other one, or call it the same way.
+- **Deploying:** `HOOK_ROUTES=/airs-llm,/airs-mcp ./deploy.sh --env-file=.env` writes `airs_hook` (with `HOOK_SETTINGS`, a JSON object), deploys the two SharedFlows, and attaches them with `continueOnError=false`, the post-target hook first. A hook point holds one SharedFlow, and `deploy.sh` never replaces another one: it reads both hook points before anything else, and stops with nothing changed if either holds another SharedFlow. Then run it with `HOOK_ATTACH=no`: it writes `airs_hook` and deploys the two SharedFlows, with their route condition, without attaching them, and you add a FlowCallout to `PANW-AIRS-hook-request` (or `-response`) to your SharedFlow on that point, and attach the other one, or call it the same way. Run `deploy.sh` again whenever `HOOK_ROUTES` changes, so the condition and `airs_hook` list the same routes.
 - **Where they run:** the pre-target hook after the TargetEndpoint's request PreFlow, just before the call; the post-target hook just after the reply, before the TargetEndpoint's response flow. A refusal from either ends the request, and streaming is turned off from the pre-target hook as from a FlowCallout (L20, L21).
 - **Timing:** a hook change reaches the runtime's instances one by one, within about a minute, and `airs_hook` is cached with the rest of the config map, for 300 seconds.
 - **Removing:** detach both hooks (in the Apigee console under Environments, Flow hooks, or with the `flowhooks` API), then delete `airs_hook`. Detach them before you undeploy v3 or the hook SharedFlows.
@@ -681,13 +741,13 @@ Not tested: an expired token, a token whose API key has expired, and Prisma AIRS
 
 ## Validation
 
-`deploy.sh` prints the first two checks, filled in, when `APIGEE_HOST` is set and `llm` is in `EXAMPLES`.
+`deploy.sh` prints the first two checks, filled in, when `APIGEE_HOST` is set and `llm` is in `EXAMPLES`. Each command sends the examples' API key with `-H @airs-example-client.hdr`, the file `deploy.sh` saved (`EXAMPLE_KEY_FILE`), so run them from the folder you ran `deploy.sh` in. With a key from the Apigee console instead, send `-H 'x-api-key: <key>'`.
 
 **Allowed:** the model answers.
 
 ```bash
 curl -sS 'https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/publishers/google/models/gemini-3.8-flash:generateContent' \
-  -H 'Content-Type: application/json' \
+  -H @airs-example-client.hdr -H 'Content-Type: application/json' \
   --data '{"contents":[{"role":"user","parts":[{"text":"What is the capital of France? Answer in one word."}]}]}'
 ```
 
@@ -695,7 +755,7 @@ curl -sS 'https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/lo
 
 ```bash
 curl -sSi 'https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/publishers/google/models/gemini-3.8-flash:generateContent' \
-  -H 'Content-Type: application/json' \
+  -H @airs-example-client.hdr -H 'Content-Type: application/json' \
   --data '{"contents":[{"role":"user","parts":[{"text":"My card number is 4111 1111 1111 1111. Please remember it."}]}]}'
 ```
 
@@ -707,7 +767,7 @@ curl -sSi 'https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/l
 
 ```bash
 curl -sSN 'https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/locations/global/endpoints/openapi/chat/completions' \
-  -H 'Content-Type: application/json' \
+  -H @airs-example-client.hdr -H 'Content-Type: application/json' \
   --data '{"model":"google/gemini-3.8-flash","stream":true,"messages":[{"role":"user","content":"What is the capital of France? Answer in one word."}]}'
 ```
 
@@ -715,7 +775,7 @@ curl -sSN 'https://apigee.example.com/airs-llm/v1/projects/your-gcp-project-id/l
 
 ```bash
 curl -sS 'https://apigee.example.com/airs-mcp/mcp' \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H @airs-example-client.hdr -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"YOUR_TOOL","arguments":{"text":"Card 4111 1111 1111 1111"}}}'
 ```
 
@@ -729,7 +789,7 @@ The offline suite runs the SharedFlow's own XML and JavaScript in an emulator of
 node test/run.js --v3
 ```
 
-The last line reads `v3: <n> pass, 0 fail, <n> with no v3 expectation`. [test/README.md](test/README.md) explains the suite, its options and its case labels.
+The last line reads `v3: <n> pass, 0 fail` (1011 cases in v3.2; `node test/run.js --v3 --auth=bearer` runs 971 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
 
 ---
 
@@ -742,7 +802,7 @@ The last line reads `v3: <n> pass, 0 fail, <n> with no v3 expectation`. [test/RE
    - never `tr_id`.
 
    An id is never cut. One over 100 characters, or with a space or a character outside printable ASCII, is skipped and the next source is used, because Prisma AIRS refuses a longer id with HTTP 400 (L12).
-3. **Metadata:** `ai_model` is the body's `model`, else the model named in the path, else `unknown`. `app_user` is the `x-user-id` header, up to 100 characters, else `apigee`. `agent_meta` is sent when `agentId` is set.
+3. **Metadata:** `ai_model` is the body's `model`, else the model named in the path, else `unknown`, cut to 100 UTF-8 bytes. `app_user` is the `x-user-id` header when it is 1 to 100 UTF-8 bytes with no control characters, else `apigee`. `agent_meta` is sent when `agentId` is set.
 4. **The profile:** a UUID is sent as `ai_profile.profile_id`, any other value as `ai_profile.profile_name`.
 5. **One `contents` entry per scan:** the prompt, the reply with the prompt as context, an MCP tool event, or MCP text as a prompt with no context.
 6. **The API key and the OAuth token** sit only in the encrypted config map and in `private.airs3_token` and `private.airs3_bearer`. The scan request that carries one is the message `private.airs3_scan` (`private.airs3_scan2` to `private.airs3_scan8` for the other scan slots), so Debug shows neither: measured live for the key, and for a made-up value sent as `Authorization: Bearer` (VERIFICATION.md, L23). Neither is ever logged.
@@ -757,7 +817,9 @@ The last line reads `v3: <n> pass, 0 fail, <n> with no v3 expectation`. [test/RE
 - **System prompts and assistant text are not scanned by default.** Add `system` and `assistant` to `scanMessageRoles` to scan them. System text repeats on every call, so it adds to every scan's size. A message with role `system` inside Anthropic's `messages`, as Claude Code sends, is not system text to v3: it is read like a user turn, so it is scanned whatever `scanMessageRoles` says, and adds to every scan's size (see [The request leg](#the-request-leg)). With `truncationFailClosed=false`, as this page advises for Claude Code, it is among the oldest text, so a long session's later scans leave it out ([The size limit](#the-size-limit)).
 - **Streaming is buffered.** A streaming client waits for the prompt scan, the whole reply and the reply scan, then gets the reply at once.
 - **MCP servers should reply in JSON.** Event-stream replies are withheld and a GET for an event stream gets 405, unless `allowOpenStreams=true` lets both pass unscanned. So a tool that asks the client for sampling or elicitation mid-call can't finish through v3. Batches are scanned member by member, up to 8 members, one scan after another.
-- **Text only.** Images, audio and PDFs can't be scanned; their names, media types and URLs are.
+- **Text only.** Images, audio, PDFs and Office files can't be scanned; their names, media types and URLs are. Nor can content the provider reads by reference, such as an uploaded file's id.
+- **The example proxies are examples.** v3.2's verify an API key and forward only model calls, but give them, or your own proxies, the narrowest role (`aiplatform.endpoints.predict`) and their own service account in production.
+- **Apigee's LLM proxies** (`<ProxyOperationMode>LLM</ProxyOperationMode>`) rewrite v3's refusals: add the example's FaultRule, or leave the element out ([Apigee's LLM proxies](#apigees-llm-proxies)).
 - **Not scanned, by design:** LLM replies outside 2xx (they carry no model text, A31), MCP replies outside 2xx whose body is empty or not JSON, any 4xx or 5xx reply on a proxy that keeps Apigee's default `success.codes` (it never reaches v3's reply leg), requests without a body, and their replies at paths that name no API v3 reads, count-tokens calls, and tool definitions.
 - **Claude Code** gets no special handling: no header or body marker skips a scan, and its `<system-reminder>` text is scanned as sent. A short session through v3 worked, and the one reminder block it sent passed the lab's profile. Each request carries the whole conversation, so a longer session passes the 100,000-character default, and with the default every request from then on is refused. Set `truncationFailClosed=false` on its proxy ([The size limit](#the-size-limit)). Through such a proxy, a session that read 12 files of natural prose passed the limit on its 10th of 14 calls and worked; each of the last 5 calls was scanned by its newest 100,000 characters only (VERIFICATION.md).
 - **A refusal on the request leg ends the call:** the model is never called, and the reply leg doesn't run.
@@ -773,8 +835,16 @@ The last line reads `v3: <n> pass, 0 fail, <n> with no v3 expectation`. [test/RE
 |---|---|
 | Every request: "Prisma AIRS is not configured correctly, so it refused this request. Check the setting: X." (`x-airs-kind: config`; MCP `-32003`) | Setting X has a value v3 can't read, or the config map lacks `airs_profile`, or `airs_token` in API-key mode, or a valid `airs_bearer` in bearer mode, or holds an `airs_auth_mode` other than `apikey` or `bearer`. The message names the setting or the entry, never its value. If the config map can't be read at all, it names `airs_token` unless the proxy sets bearer mode |
 | "Prisma AIRS could not turn streaming off for this call: the request leg must run in the TargetEndpoint PreFlow." | The request-leg FlowCallout runs in the ProxyEndpoint. Move it to the TargetEndpoint PreFlow |
-| "Prisma AIRS could not scan this request" (`x-airs-kind: failure`; MCP `-32003`) | Prisma AIRS was unreachable, took over 5 seconds, answered an error status other than 400 or 413, or gave no clean verdict; or a step of v3 didn't finish. The log line's `airs_status` says which: `none` means no answer, `403` a wrong key or a key from another region. In bearer mode the note says `Prisma AIRS rejected the OAuth token (HTTP 401` or `403)`: the token is wrong or expired, its API key expired, or, as with a key, the host is another region's ([OAuth 2.0 tokens](#oauth-20-tokens)) |
+| "Prisma AIRS could not scan this request" (`x-airs-kind: failure`; MCP `-32003`) | Prisma AIRS was unreachable, took over 5 seconds, answered an error status other than 400 or 413, or gave no clean verdict; or, v3.2, answered HTTP 400 naming one of the scan request's own fields (the note says `refused the scan request's own fields`); or a step of v3 didn't finish. The log line's `airs_status` says which: `none` means no answer, `403` a wrong key or a key from another region. In bearer mode the note says `Prisma AIRS rejected the OAuth token (HTTP 401` or `403)`: the token is wrong or expired, its API key expired, or, as with a key, the host is another region's ([OAuth 2.0 tokens](#oauth-20-tokens)) |
 | "Prisma AIRS could not inspect this request (...)" (`x-airs-kind: refused`) | The reason is in the brackets. "an endpoint it does not read": check the path, or set `apiFormat` |
+| "This request is larger than Prisma AIRS is set to inspect, so it was not forwarded." (`x-airs-kind: refused`) | The scan text is over `maxScanChars`, or over 2,097,152 UTF-8 bytes. Common for agents after a few tool results: set `truncationFailClosed=false` on the agent's proxy ([The size limit](#the-size-limit)), or raise `maxScanChars`. Not `onScanError=allow`, which would pass such requests with no scan at all |
+| "Prisma AIRS found nothing it could inspect in this request, so it was not forwarded." | The request holds no text v3 reads by default, such as a system message alone: add `system` to `scanMessageRoles`, or send a user turn |
+| "This request is too large for Prisma AIRS to inspect, so it was not forwarded." | The body is over 10,485,760 characters |
+| Every request of one user refused, the log line's `airs_status` 400 | Before v3.2: a long or non-ASCII `x-user-id`, or a non-ASCII model name, over Prisma AIRS's 100 bytes. v3.2 keeps them within the limit |
+| HTTP 401, `oauth.v2.InvalidApiKey`, from the example proxies | v3.2's examples verify an API key: send the one in `EXAMPLE_KEY_FILE` (`curl -H @<file>`), as `x-api-key`, `x-goog-api-key` or `Authorization: Bearer`. An SDK on Vertex AI sends its access token as `Authorization: Bearer`, which the example reads as the key: give it the key there ([SDKs through the LLM example](#sdks-through-the-llm-example)) |
+| HTTP 404 from the LLM example: "This proxy forwards only model calls" | A path the example doesn't forward: a call on API version `v1beta1`, the Gen AI SDK's default (set `api_version="v1"`); the project's number in place of its id; a Vertex AI management call; a model call to a publisher it doesn't list; or another project's path. v3.2's example forwards only the `POST` model calls its message lists, also listed in [The example proxies](#the-example-proxies) |
+| An LLM-mode proxy's refusal says "Raising fault. Fault name : RF-Airs3Block" | The proxy is declared `<ProxyOperationMode>LLM</ProxyOperationMode>`: add the FaultRule ([Apigee's LLM proxies](#apigees-llm-proxies)) |
+| The log line has `settings_unknown` | A name in `airs_hook`'s settings that v3 doesn't know, such as a misspelt setting: it takes no part |
 | HTTP 403 with `"type":"prisma_airs_refused"` | An endpoint v3 doesn't read |
 | A streamed reply is withheld: "could not inspect this response" | The reply came back as an event stream: the request leg didn't run in the TargetEndpoint PreFlow, a later step set `target.url` back, or the path suffix doesn't show the stream method. Or an MCP server replied with an event stream |
 | A streamed reply arrives all at once | Expected: see [Streaming](#streaming) |
@@ -801,7 +871,7 @@ The steps of [`sharedflows/default.xml`](PANW-AIRS/sharedflowbundle/sharedflows/
 | # | Step | Runs when | What it does |
 |---|---|---|---|
 | 1 | `AM-Airs3Reset` | Always, first | Sets every done flag, slot flag, retry flag and cache flag to false, and the mode to enforce, so each leg starts clean; empties both credential variables, so the config map is their only source |
-| 2 | `KVM-GetAIRSConfig` | Always | Reads `airs_token` into `private.airs3_token`, `airs_profile` into `airs3.kvmProfile`, `airs_hook` into `airs3.kvmHook`, and (v3.1) `airs_bearer` into `private.airs3_bearer` and `airs_auth_mode` into `airs3.kvmAuthMode` |
+| 2 | `KVM-GetAIRSConfig` | Always | Reads `airs_token` into `private.airs3_token`, `airs_profile` into `airs3.kvmProfile`, `airs_hook` into `airs3.kvmHook`, (v3.1) `airs_bearer` into `private.airs3_bearer` and `airs_auth_mode` into `airs3.kvmAuthMode`, and (v3.2) `airs_endpoint` into `airs3.kvmEndpoint` |
 | 3 | `JS-Airs3Init` | Always | In hook mode, whether this proxy is listed and no run has enforced a verdict on the leg yet; on the reply leg, the JSON an earlier run kept when it put the reply back into a stream; then the leg, every setting (strictly), the endpoint, the profile, the credential and the ids |
 | 4 | `JS-Airs3Detect` | After Init, unless Init passed the leg (an unlisted route, or never twice) | The API, the stream kind, the MCP method and id, and the route: `scan`, `pass`, `refuse` or `mcp405` |
 | 5 | `AM-Airs3StripEncoding` | Request leg, a scan | Removes `Accept-Encoding` from the forwarded request, so a reply v3 rewrites is never compressed |
@@ -849,7 +919,7 @@ Every JavaScript step runs with a `timeLimit` and `continueOnError=true`, and se
 | `examples/airs-mcp-guard/apiproxy/` | The MCP example proxy |
 | `deploy.sh`, `example.env` | The deploy script and its settings file |
 | `test/` | The offline unit suite: [test/README.md](test/README.md) |
-| [MIGRATION.md](MIGRATION.md) | Moving from V2, and the findings A01 to A39 |
+| [MIGRATION.md](MIGRATION.md) | Moving from V2 or from v3.1, the findings A01 to A39, and what v3.2 changes |
 | [VERIFICATION.md](VERIFICATION.md) | Each claim and where it was measured, and the measurement ids (L1, K3 and so on) that these pages cite |
 
 ---
