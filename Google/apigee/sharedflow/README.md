@@ -1,6 +1,10 @@
 # Apigee X + Prisma AIRS — SharedFlow Reference
 
-> **Superseded by [v3](../../../Gateways/api-gateways/apigee/sharedflow-v3/).** This page describes V2. Where V2's code doesn't do what this page once said, it now says so, with the finding's number from [v3's MIGRATION](../../../Gateways/api-gateways/apigee/sharedflow-v3/MIGRATION.md#the-findings-a01-to-a39).
+> **Superseded by [v3](../../../Gateways/api-gateways/apigee/sharedflow-v3/), and frozen: V2's code gets no more changes, not even security fixes.** This page describes V2. Where V2's code doesn't do what this page once said, it now says so, with the finding's number from [v3's MIGRATION](../../../Gateways/api-gateways/apigee/sharedflow-v3/MIGRATION.md#the-findings-a01-to-a39).
+>
+> **Security (A25):** V2 shows the Prisma AIRS key in Apigee's Debug view. Until you move to v3, mask it in Debug, rotate the key and limit who can start Debug sessions: [what to do](../../../Gateways/api-gateways/apigee/README.md#v2-and-v1-the-prisma-airs-key-in-apigee-debug-a25).
+>
+> **Security (callers):** V2's example proxy, `vertex-airs-sync`, doesn't check who is calling, so anyone who can reach it can call Vertex AI with its service account: [what to do](../../../Gateways/api-gateways/apigee/README.md#v2-and-v1-their-proxies-dont-check-who-is-calling).
 
 A reusable-library reference pattern for putting **Prisma AIRS** in front of your LLM traffic on **Apigee X**, built around an Apigee **Shared Flow** so all AIRS-calling logic lives in one place and can be invoked from any number of LLM proxies.
 

@@ -1,5 +1,11 @@
 # AIRS-on-Apigee Provisioning Pipeline
 
+> **The `PANW-AIRS` SharedFlow this pipeline deploys is the one from before V2 (May 2026), superseded by V2 and then by [v3](../../../Gateways/api-gateways/apigee/sharedflow-v3/), and frozen: its code gets no more changes, not even security fixes.** Before you move to v3, disable this pipeline's Cloud Build trigger: a later run would deploy this SharedFlow over v3's, which has the same name.
+>
+> **Security (A25):** V2 shows the Prisma AIRS key in Apigee's Debug view, and this SharedFlow holds the key under the same names. Until you move to v3, mask it in Debug, rotate the key and limit who can start Debug sessions: [what to do](../../../Gateways/api-gateways/apigee/README.md#v2-and-v1-the-prisma-airs-key-in-apigee-debug-a25). Rotate it in Secret Manager (a new version of `airs-api-token`), then run the pipeline again: each run overwrites the config map with that secret. The `flow/` and `proxy/` pipelines share the secret, so if you use both, run both.
+>
+> **Security (callers):** The `vertex-airs-sync` proxy this pipeline deploys doesn't check who is calling, so anyone who can reach it can call Vertex AI with its service account: [what to do](../../../Gateways/api-gateways/apigee/README.md#v2-and-v1-their-proxies-dont-check-who-is-calling). Each run deploys the proxy's bundle again, over any change made only in Apigee. So add a check to the bundle itself, or disable the pipeline's Cloud Build trigger before you undeploy the proxy.
+
 A GCP-native CI/CD pipeline that provisions the **Prisma AIRS + Vertex AI on Apigee X** reference pattern from a git push — enable APIs, create the Vertex service account, configure the encrypted KVM, and import + deploy the SharedFlow and proxy, all in one automated run.
 
 This is the automation layer for the SharedFlow reference bundles published under [`Google/apigee/sharedflow`](../../apigee/sharedflow).
