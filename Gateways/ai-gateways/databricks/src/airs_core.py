@@ -22,7 +22,7 @@ US_URL = "https://service.api.aisecurity.paloaltonetworks.com/v1/scan/sync/reque
 TOOL_MAPPING = "tool_event"          # "tool_event" or "text"
 RESPONSE_NEEDS_PROMPT = False
 
-REASON_BLOCK = "Blocked by Prisma AIRS: {types}. Report {report_id}."
+REASON_BLOCK = "Blocked by Prisma AIRS: {types}. Scan ID {scan_id}."
 REASON_OUTAGE = "Prisma AIRS could not scan this request."
 REASON_CONFIG = "Prisma AIRS policy configuration error: {what}."
 REASON_UNSCANNABLE = "Blocked: this request has content Prisma AIRS can't scan ({labels})."
@@ -258,7 +258,7 @@ def decide(answers: list, cfg: PolicyConfig, settings: Settings) -> Verdict:
     for a in answers:
         if a.error_class is None and isinstance(a.body, dict) and a.body.get("action") == "block":
             return verdict("DENY", REASON_BLOCK.format(types=_detected_types(a.body),
-                                                       report_id=_safe_id(a.body.get("report_id", ""))), "blocked")
+                                                       scan_id=_safe_id(a.body.get("scan_id", ""))), "blocked")
     for a in answers:
         if a.error_class == "http_4xx":
             what = ("API key not accepted by Prisma AIRS" if a.status in (401, 403)
