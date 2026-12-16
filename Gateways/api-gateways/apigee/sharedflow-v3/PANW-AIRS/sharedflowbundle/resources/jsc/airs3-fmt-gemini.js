@@ -151,8 +151,8 @@ AIRS3_FMT['gemini'] = (function () {
         },
         destream: function (body, path, query) {
             if (!/:streamGenerateContent$/.test(path)) { return null; }
-            var sse = /(^|&)alt=sse(&|$)/.test(query);
-            var q = query.split('&').filter(function (p) { return p && p.indexOf('alt=') !== 0; }).join('&');
+            var sse = AIRS3.wantsSse(query);                                 // v3.2: alt or $alt, any spelling of sse
+            var q = AIRS3.noAlt(query).join('&');
             return { body: null, path: path.replace(/:streamGenerateContent$/, ':generateContent'), query: q, kind: sse ? 'gemini-sse' : 'gemini-array' };
         },
         restream: function (reply, kind) {

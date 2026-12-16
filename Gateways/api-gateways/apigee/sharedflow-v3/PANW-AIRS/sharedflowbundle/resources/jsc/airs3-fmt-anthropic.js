@@ -26,6 +26,10 @@ AIRS3_FMT['anthropic'] = (function () {
             // results, always read. Encrypted parts only Anthropic can read are left out.
             // A base64 source inside one is decoded like a document's.
             else if (typeof t === 'string' && /_tool_result$/.test(t)) { AIRS3.seg(out, AIRS3.jsonText(unpacked(sealed(b), out)), 'tool'); }
+            // v3.2 (D3): the MCP connector's mcp_tool_listing (a remote server's tool names, descriptions and schemas) sits in
+            // an assistant turn that clients send back on every request, and the model reads it again each time: tool text,
+            // always read, as an MCP tools/list answer is.
+            else if (t === 'mcp_tool_listing') { AIRS3.seg(out, AIRS3.jsonText(sealed(b)), 'tool'); }
             else if (t === 'thinking') { AIRS3.seg(out, b.thinking, role === 'tool' ? 'tool' : 'assistant'); }
             else if (t === 'redacted_thinking') { if (role === 'tool') { AIRS3.seg(out, AIRS3.jsonText(b), 'tool'); } }   // encrypted: nothing to read, except where it doesn't belong
             else if (t === 'document') {
@@ -167,7 +171,7 @@ AIRS3_FMT['anthropic'] = (function () {
         streamRefusal: function (kind, message, cx) { return { code: 200, type: 'text/event-stream', body: events(messageOf(message, cx)) }; },
         destream: function (body, path, query) {
             var raw = /:streamRawPredict$/.test(path);
-            var flag = AIRS3.isObject(body) && body.stream === true;
+            var flag = AIRS3.wantsStream(body);                             // v3.2: "true", 1, ... read as a stream too
             if (!raw && !flag) { return null; }
             var b = flag ? JSON.parse(JSON.stringify(body)) : null;
             if (b) { b.stream = false; }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- v3.2: for a proxy declared <ProxyOperationMode>LLM</ProxyOperationMode> (Apigee's LLM proxies), which replaces a refusal's
+     body with the provider's error format: this step, run by the FaultRules on a PANW-AIRS refusal, puts PANW-AIRS's message
+     and scan id into it. On a proxy without that element it changes nothing (measured on 1-18-0-apigee-11). -->
+<AssignMessage continueOnError="false" enabled="true" name="AM-AirsLlmRefusal">
+  <DisplayName>AM-AirsLlmRefusal</DisplayName>
+  <AssignTo createNew="false" transport="http" type="response"/>
+  <IgnoreUnresolvedVariables>true</IgnoreUnresolvedVariables>
+  <LLMResponse>
+    <Message>{airs3.blockMessage}</Message>
+    <FinishReason>safety</FinishReason>
+    <Reason>prisma_airs_{airs3.blockKind}</Reason>
+  </LLMResponse>
+</AssignMessage>

@@ -100,11 +100,13 @@
 
     // ---- the stream kind: on the request leg, how this call streams (so it can be turned off on the way to the model,
     // L1); on the reply leg, whether the client reads a JSON array (Gemini without alt=sse).
-    var sseQuery = /(^|&)alt=sse(&|$)/.test(query);
+    // v3.2: alt or $alt (also %24alt), its value sse in any case or encoding (AIRS3.wantsSse); a body's stream flag read as a
+    // lenient server reads it (AIRS3.wantsStream), so no spelling the model reads as a stream passes as none.
+    var sseQuery = AIRS3.wantsSse(query);
     if (leg === 'request') {
         var kind = 'none';
-        if (AIRS3.isObject(reqBody) ? reqBody.stream === true
-                                    : (oversize && /"stream"\s*:\s*true/.test(reqRaw.slice(0, 65536) + reqRaw.slice(-65536)))) { kind = 'body'; }
+        if (AIRS3.isObject(reqBody) ? AIRS3.wantsStream(reqBody)
+                                    : (oversize && /"stream"\s*:\s*(true|1|"(?!\s*(false|0|no|off|f|n)?\s*")[^"]*")/i.test(reqRaw.slice(0, 65536) + reqRaw.slice(-65536)))) { kind = 'body'; }
         if (/:streamGenerateContent$/.test(path)) { kind = sseQuery ? 'gemini-sse' : 'gemini-array'; }
         if (/:streamRawPredict$/.test(path)) { kind = 'rawpredict'; }
         AIRS3.set('stream', kind);

@@ -133,7 +133,7 @@ AIRS3_FMT['openai-chat'] = (function () {
                            AIRS3.sse('', chunk('chatcmpl-prisma-airs', m, { index: 0, delta: {}, finish_reason: 'stop' })) + 'data: [DONE]\n\n' };
         },
         destream: function (body, path, query) {
-            if (!AIRS3.isObject(body) || body.stream !== true) { return null; }
+            if (!AIRS3.wantsStream(body)) { return null; }                  // v3.2: "true", 1, ... read as a stream too
             var b = JSON.parse(JSON.stringify(body));
             b.stream = false;
             delete b.stream_options;

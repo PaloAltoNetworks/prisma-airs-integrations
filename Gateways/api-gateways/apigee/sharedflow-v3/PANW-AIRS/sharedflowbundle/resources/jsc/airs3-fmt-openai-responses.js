@@ -37,10 +37,31 @@ AIRS3_FMT['openai-responses'] = (function () {
             return null;
         }
         if (/_output$/.test(t)) {                                           // function_call_output and every other tool result
-            var o = it.output;
+            var o = it.output, err = null;
             if (typeof o === 'string') { AIRS3.seg(out, o, 'tool', at.concat(['output'])); }
-            else if (AIRS3.isArray(o)) { return parts(o, 'tool', at.concat(['output']), out); }
+            else if (AIRS3.isArray(o)) { err = parts(o, 'tool', at.concat(['output']), out); }
             else if (o !== undefined) { AIRS3.seg(out, AIRS3.jsonText(o), 'tool'); }
+            if (err) { return err; }
+            // v3.2 (D1): such an item can carry its text elsewhere: a program_output's result (Programmatic Tool Calling), a
+            // tool_search_output's tools, a computer_call_output's acknowledged safety checks. result is read as tool text;
+            // every other member but the ids and the status goes as the item's JSON, so no item is ever dropped whole.
+            if (typeof it.result === 'string') { AIRS3.seg(out, it.result, 'tool', at.concat(['result'])); }
+            else if (it.result !== undefined && it.result !== null) { AIRS3.seg(out, AIRS3.jsonText(it.result), 'tool'); }
+            var rest = {}, more = false, SKIP = { type: 1, id: 1, call_id: 1, status: 1, output: 1, result: 1, caller: 1 };
+            for (var rk in it) { if (Object.prototype.hasOwnProperty.call(it, rk) && SKIP[rk] !== 1) { AIRS3.put(rest, rk, it[rk]); more = true; } }
+            if (more) { AIRS3.seg(out, AIRS3.jsonText(rest), 'tool'); }
+            return null;
+        }
+        if (t === 'image_generation_call') {
+            // v3.2 (D2): the generated image's bytes (result, base64) are a payload judged by its media type, never scan text:
+            // an SVG is read, a PNG, JPEG, WebP or GIF is left out. The rest of the item (a revised prompt) is read.
+            var img = {}, fmt = typeof it.output_format === 'string' ? it.output_format : 'png';
+            for (var ik in it) { if (Object.prototype.hasOwnProperty.call(it, ik)) { AIRS3.put(img, ik, it[ik]); } }
+            if (typeof it.result === 'string' && it.result !== '') {
+                var sr = AIRS3.slotText(it.result, 'image/' + (fmt === 'svg' ? 'svg+xml' : fmt));
+                img.result = sr.kind === 'text' ? sr.text : '<image, ' + it.result.length + ' characters>';
+            }
+            AIRS3.seg(out, AIRS3.jsonText(img), onReply ? 'assistant' : 'tool');
             return null;
         }
         AIRS3.seg(out, AIRS3.jsonText(it), onReply ? 'assistant' : 'tool');  // web search, file search, MCP items: their JSON
@@ -164,7 +185,7 @@ AIRS3_FMT['openai-responses'] = (function () {
         refusal: function (kind, message, cx) { return { code: 200, type: 'application/json', body: JSON.stringify(response(message, cx)) }; },
         streamRefusal: function (kind, message, cx) { return { code: 200, type: 'text/event-stream', body: events(response(message, cx)) }; },
         destream: function (body, path, query) {
-            if (!AIRS3.isObject(body) || body.stream !== true) { return null; }
+            if (!AIRS3.wantsStream(body)) { return null; }                  // v3.2: "true", 1, ... read as a stream too
             var b = JSON.parse(JSON.stringify(body)); b.stream = false; delete b.stream_options;
             return { body: b, path: path, query: query, kind: 'responses-sse' };
         },

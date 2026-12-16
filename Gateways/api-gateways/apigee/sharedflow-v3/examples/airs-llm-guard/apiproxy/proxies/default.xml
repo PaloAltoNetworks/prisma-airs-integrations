@@ -2,8 +2,23 @@
 <!-- The reply leg runs here, in the ProxyEndpoint's response flow. The request leg runs in the TargetEndpoint's PreFlow
      (targets/default.xml), because PANW-AIRS can turn streaming off only there (it changes the target path). -->
 <ProxyEndpoint name="default">
+  <!-- v3.2: an LLM-mode proxy's refusals carry PANW-AIRS's message (policies/AM-AirsLlmRefusal.xml). -->
+  <FaultRules>
+    <FaultRule name="prisma-airs-refusal">
+      <Condition>airs3.blockReady = "true"</Condition>
+      <Step><Name>AM-AirsLlmRefusal</Name></Step>
+    </FaultRule>
+  </FaultRules>
   <PreFlow name="PreFlow">
     <Request>
+      <Step><Name>JS-AirsClientKey</Name></Step>
+      <Step><Name>VA-AirsClientKey</Name></Step>
+      <!-- v3.2: only POST model calls in this project go on: Gemini and Claude on Vertex, Vertex AI's OpenAI-compatible
+           endpoint, and the Responses API of Meta's Muse and OpenAI's models on Vertex AI. Anything else gets HTTP 404. -->
+      <Step>
+        <Name>RF-AirsNotFound</Name>
+        <Condition>!((request.verb = "POST") and (proxy.pathsuffix ~~ "^/v1/projects/YOUR_PROJECT/locations/[a-z0-9-]+/(publishers/(google|anthropic)/models/[A-Za-z0-9._@-]+:(generateContent|streamGenerateContent|countTokens|rawPredict|streamRawPredict)|publishers/(meta|openai)/v1/responses|endpoints/openapi/(chat/completions|responses))$"))</Condition>
+      </Step>
       <Step><Name>AM-AirsSettings</Name></Step>
     </Request>
     <Response>

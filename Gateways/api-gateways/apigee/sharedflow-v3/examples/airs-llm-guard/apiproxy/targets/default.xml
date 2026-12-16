@@ -3,6 +3,13 @@
      inside io.timeout.millis (default 55 s; the ingress limit is 300 s), because PANW-AIRS holds a turned-off stream
      until it is complete. -->
 <TargetEndpoint name="default">
+  <!-- v3.2: an LLM-mode proxy's refusals carry PANW-AIRS's message (policies/AM-AirsLlmRefusal.xml). -->
+  <FaultRules>
+    <FaultRule name="prisma-airs-refusal">
+      <Condition>airs3.blockReady = "true"</Condition>
+      <Step><Name>AM-AirsLlmRefusal</Name></Step>
+    </FaultRule>
+  </FaultRules>
   <PreFlow name="PreFlow">
     <Request>
       <Step><Name>FC-AirsRequest</Name></Step>
@@ -15,6 +22,7 @@
         <Scopes><Scope>https://www.googleapis.com/auth/cloud-platform</Scope></Scopes>
       </GoogleAccessToken>
     </Authentication>
+    <SSLInfo><Enabled>true</Enabled><Enforce>true</Enforce></SSLInfo>
     <URL>https://aiplatform.googleapis.com</URL>
     <Properties>
       <Property name="io.timeout.millis">120000</Property>

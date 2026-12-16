@@ -13,6 +13,8 @@
         chars: AIRS3.get('scanChars'), scans: AIRS3.get('scansRan'), retries: parseInt(AIRS3.get('retried'), 10) || 0, cached: parseInt(AIRS3.get('cachedScans'), 10) || 0, masked: AIRS3.get('masked') === 'true', destreamed: AIRS3.get('destreamed'),
         // A refusal before any scan has no note of its own: its reason is the client's message, which never holds a value.
         ms: isNaN(t0) ? '' : (new Date().getTime() - t0),
+        // v3.2: names in airs_hook's settings that v3 doesn't know (they take no part), so a misspelt setting shows.
+        settings_unknown: AIRS3.get('hookUnknown') || undefined,
         note: AIRS3.get('logNote') || (AIRS3.get('refuse') !== 'none' && AIRS3.get('refuse') !== '' ? AIRS3.get('refuseMsg') : '')
     };
     AIRS3.set('logLine', JSON.stringify(line));

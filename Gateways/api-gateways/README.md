@@ -9,7 +9,7 @@ The contents of this repository are community examples and reference implementat
 | Gateway | Folder | What it scans |
 |---|---|---|
 | Azure API Management | [azure-apim/](azure-apim/) | AI traffic, through a policy fragment in an Azure API Management AI gateway policy |
-| Google Apigee X | [apigee/](apigee/) | Prompts, replies, tool calls and MCP, through the v3 SharedFlow (`sharedflow-v3/`); V2 stays in `sharedflow/` |
+| Google Apigee X | [apigee/](apigee/) | Prompts, replies, tool calls and MCP, through the v3 SharedFlow (`sharedflow-v3/`); V2, frozen, stays in `sharedflow/` |
 | Kong Gateway | [kong/](kong/) | AI/LLM traffic, through Kong custom plugins (v1, v2 and v3) |
 | KrakenD Community Edition | [krakend/](krakend/) | Prompts, replies, tool calls and tool results of OpenAI-compatible chat completions, through two Lua steps in KrakenD's free `modifier/lua-proxy` (no Enterprise licence); streaming requests are refused |
 | MuleSoft Omni Gateway | [mulesoft/](mulesoft/) | Prompts, replies and MCP traffic on plain API instances, with the same custom policy as MuleSoft AI Gateway |

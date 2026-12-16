@@ -109,6 +109,9 @@
     }
     var REASONS = { 200: 'OK', 400: 'Bad Request', 403: 'Forbidden', 405: 'Method Not Allowed', 500: 'Internal Server Error', 503: 'Service Unavailable' };
     AIRS3.set('blockBody', body);
+    // v3.2: the message alone, for a proxy declared <ProxyOperationMode>LLM</ProxyOperationMode>, whose FaultRule writes it
+    // with an AssignMessage <LLMResponse> (README, Apigee's LLM proxies): Apigee replaces this refusal's body there.
+    AIRS3.set('blockMessage', message);
     AIRS3.set('blockType', type);
     AIRS3.set('blockCode', code);
     AIRS3.set('blockReason', REASONS[code] || 'Blocked');

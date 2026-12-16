@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- v3.2: the only paths this proxy forwards are the model calls it is for, in the deployment's own project (deploy.sh writes
+     the project id into the condition that runs this step). Anything else, such as a Vertex AI management call, ends here. -->
+<RaiseFault continueOnError="false" enabled="true" name="RF-AirsNotFound">
+  <DisplayName>RF-AirsNotFound</DisplayName>
+  <FaultResponse>
+    <Set>
+      <Payload contentType="application/json" variablePrefix="@" variableSuffix="#">{"error":{"code":404,"message":"This proxy forwards only model calls in its own project (POST, on Vertex AI paths that start /v1/projects/PROJECT_ID/locations/LOCATION/): Gemini (generateContent, streamGenerateContent, countTokens), Claude on Vertex (rawPredict, streamRawPredict), Vertex AI's OpenAI-compatible endpoint (chat/completions, responses), and the Responses API of Meta's Muse and OpenAI's models (publishers/meta/v1/responses, publishers/openai/v1/responses).","status":"NOT_FOUND"}}</Payload>
+      <StatusCode>404</StatusCode>
+      <ReasonPhrase>Not Found</ReasonPhrase>
+    </Set>
+  </FaultResponse>
+  <IgnoreUnresolvedVariables>true</IgnoreUnresolvedVariables>
+</RaiseFault>
