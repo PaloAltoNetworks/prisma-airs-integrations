@@ -1,0 +1,35 @@
+# Prisma AIRS for every API of one catalog on one gateway service: the request check, as the pre-request global policy.
+# Repeat it in each catalog. IBM allows one pre-request global policy per gateway service of a catalog: where the
+# catalog has one, add this step to it instead.
+# Upload:    apic global-policies:create --catalog <catalog> --configured-gateway-service <gateway service> --org <org>
+#              --server <platform API endpoint> --scope catalog prisma-airs-pre-request.yaml
+# Designate: apic global-policies:get prisma-airs-pre-request:1.0.0 ... --fields url   (writes GlobalPolicy.yaml)
+#            in GlobalPolicy.yaml, change the key url to global_policy_url
+#            apic global-policy-prehooks:create ... GlobalPolicy.yaml   (IBM: "Working with global policies")
+#
+# For catalogs whose APIs are all AI or MCP APIs: the step refuses a request body it can't read, so a non-AI API that
+# takes a request body is refused (failClosedOnUnknown in the settings file opens that, for every API that uses it).
+# No catch in this policy may take PrismaAIRSBlock, a default catch included: on DataPower, a pre-flow that catches its
+# own block lets the API run (measured). Without one the transaction ends: the client gets 403 (503 when Prisma AIRS
+# could not check, or for a setting the step can't read) with the x-airs-* headers, in the gateway's error JSON, which
+# carries the reason; blockAnswer: error picks those statuses.
+# The key: a global policy can't use catalog or API properties in its own text, so apiKey is not set here. The step
+# reads the called API's property named in keyProperty (default prisma-airs-api-key) at run time, or the apiKey default
+# of the installed assembly function (the README says who can read each).
+global-policy: 1.0.0
+
+info:
+  name: prisma-airs-pre-request
+  title: Prisma AIRS (request)
+  version: 1.0.0
+
+gateways:
+  - datapower-api-gateway
+
+assembly:
+  execute:
+    - prisma-airs:
+        version: 1.0.0
+        title: Prisma AIRS (request)
+        leg: request
+        blockAnswer: error

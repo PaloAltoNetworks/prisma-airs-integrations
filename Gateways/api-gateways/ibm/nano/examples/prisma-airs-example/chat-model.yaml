@@ -1,0 +1,19 @@
+kind: Invoke
+apiVersion: api.ibm.com/v1
+metadata:
+  name: chat-model
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  endpoint:
+    http:
+      verb: POST
+      target:
+        url: https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1/chat/completions
+        urlType: plain
+        timeout: 60
+        tlsClientProfile: tls-client-profile-default:1.0.0

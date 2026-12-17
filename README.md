@@ -40,6 +40,10 @@ This repository collects example configurations, sample code, and reference patt
 | [MuleSoft (AI Gateway Custom Policy — LLM + MCP)](./Gateways/ai-gateways/mulesoft/custom-policy/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [MuleSoft (API Gateway — plain API instances)](./Gateways/api-gateways/mulesoft/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [KrakenD (Community Edition)](./Gateways/api-gateways/krakend/) | API Gateway | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [IBM (DataPower Gateway)](./Gateways/api-gateways/ibm/datapower/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| [IBM (API Connect on DataPower API Gateway)](./Gateways/api-gateways/ibm/api-connect/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| [IBM (DataPower Nano Gateway, tested offline only)](./Gateways/api-gateways/ibm/nano/) | API Gateway | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [IBM (ContextForge MCP gateway)](./Gateways/api-gateways/ibm/contextforge/) | AI Gateway | ⚠️ | ⚠️ | ⚠️ | ✅ | ✅ |
 | [Databricks (Unity AI Gateway: Python Policy, App and AWS Adapters)](./Gateways/ai-gateways/databricks/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [LiteLLM](./LiteLLM/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | [Bifrost](./Bifrost/) | AI Gateway | ✅ | ✅ | ⚠️ | ❌ | ❌ |

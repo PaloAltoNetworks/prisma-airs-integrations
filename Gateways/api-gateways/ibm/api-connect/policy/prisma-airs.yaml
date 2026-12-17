@@ -1,0 +1,84 @@
+policy: 1.0.0
+
+info:
+  title: Prisma AIRS
+  name: prisma-airs
+  version: 1.0.0
+  description: >-
+    Scans prompts and model replies with Palo Alto Networks Prisma AIRS (AI Runtime Security), and blocks or masks what
+    the AI security profile finds. Put one step before the invoke (leg request) and one after it (leg response).
+
+attach:
+  - rest
+
+gateways:
+  - datapower-api-gateway
+
+properties:
+  $schema: 'http://json-schema.org/draft-04/schema#'
+  type: object
+  properties:
+    leg:
+      label: Leg
+      description: >-
+        Required: request (a step before the invoke) or response (a step after it). A step without it is refused.
+      type: string
+    apiKey:
+      label: Prisma AIRS API key
+      description: >-
+        The Prisma AIRS API key, typically a catalog property, for example $(prisma-airs-api-key). Blank: the API property
+        named in keyProperty. Global policies can't use catalog properties.
+      type: string
+    keyProperty:
+      label: Key property
+      description: The API property that holds the key when apiKey is blank.
+      type: string
+      default: prisma-airs-api-key
+    tlsClientProfile:
+      label: TLS client profile
+      description: >-
+        The TLS client profile for the Prisma AIRS host, by its name on the gateway. It must trust the host's certificate
+        chain (DigiCert Global Root G2).
+      type: string
+      default: airs-tls
+    currentProfile:
+      label: Prisma AIRS profile
+      description: 'The AI security profile, by name or id. Blank: the policy''s settings file.'
+      type: string
+    enforcementMode:
+      label: Enforcement mode
+      description: >-
+        enforce, or monitor: log every decision and let the message go on (a message the step couldn't read is still
+        refused, and an MCP GET for a server stream still gets 405). Blank: the settings file.
+      type: string
+    apiFormat:
+      label: API format
+      description: Blank to read the format from the path; mcp for an API in front of an MCP server.
+      type: string
+    allowDocumentReferences:
+      label: Allow documents by reference
+      description: >-
+        true to let a request go on that gives a document or file by reference (a Converse document, video or audio in
+        Amazon S3, a file id, a file or document URL, Gemini fileData or cached content) with only the reference
+        scanned, and only in a turn the step reads (a system, developer or assistant turn only when scanMessageRoles
+        names that role). Blank: the settings file (false: refused, whatever onScanError and failOpen say; a request
+        that also holds another part the step can't read goes as that part does; in monitor mode a request whose only
+        gap is the reference goes on, the rest of it scanned). A Converse image in S3 is not a reference: it follows
+        onScanError.
+      type: string
+    applyDlpMasking:
+      label: Mask instead of block
+      description: >-
+        true to send a masked copy on when every detection is sensitive data and Prisma AIRS returns one. Blank: the
+        settings file.
+      type: string
+    blockAnswer:
+      label: Block answer
+      description: >-
+        client (the default): a block answers in the client's own format (the assembly needs a catch for
+        PrismaAIRSBlock). error: for a global pre-request policy, which must not catch it: an error status in the
+        gateway's error JSON. Anything else is refused.
+      type: string
+      default: client
+  required:
+    - leg

@@ -1,0 +1,16 @@
+{
+  "currentProfile": "REPLACE_WITH_YOUR_SECURITY_PROFILE_NAME",
+  "prismaAirsEndpoint": "service.api.aisecurity.paloaltonetworks.com",
+  "enforcementMode": "enforce",
+  "failOpen": false,
+  "onScanError": "block",
+  "scanMessageRoles": "user",
+  "maxScanChars": 100000,
+  "truncationFailClosed": true,
+  "applyDlpMasking": false,
+  "allowDocumentReferences": false,
+  "blockStatus": "native",
+  "appName": "Gateway",
+  "agentId": "",
+  "agentVersion": ""
+}
