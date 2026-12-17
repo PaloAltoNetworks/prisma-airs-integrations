@@ -1,10 +1,13 @@
 import json
+import re
 import time
+from decimal import Decimal
 
 import pytest
 
 from airs_core import KNOWN_API_TYPES, chunk, extract, extract_tool
-from events import EMBEDDINGS, PARTS, call_body, placed, reply_body, with_part
+from events import (EMBEDDINGS, PARTS, call_body, called, chat_streams, other_streams, placed, reply_body, said,
+                    streamed, thought, with_part)
 from helpers import CARD, S, S_SMALL, S_UNSCANNED_OK
 
 UNSCANNABLE = "Blocked: this request has content Prisma AIRS can't scan ("
@@ -92,6 +95,18 @@ def test_reply_tool_call_arguments_scanned():
     assert any(CARD in t for t in texts(extract("openai/v1/chat/completions", body, "result", S), "response"))
 
 
+@pytest.mark.parametrize("member", [
+    {"reasoning": CARD}, {"reasoning_content": CARD},
+    {"thinking_blocks": [{"type": "thinking", "thinking": CARD, "signature": "s"}]},
+    {"reasoning_details": [{"type": "reasoning.text", "text": CARD, "index": 0}]},
+    {"reasoning_details": [{"type": "reasoning.summary", "summary": CARD, "index": 0}]}])
+def test_the_reasoning_that_comes_with_a_reply_is_scanned(member):
+    whole = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "Paris.", **member}}]}
+    streamed = [{"choices": [{"index": 0, "delta": {"content": "Paris.", **member}}]}]
+    for body in (whole, streamed):
+        assert any(CARD in t for t in texts(extract("openai/v1/chat/completions", body, "result", S), "response"))
+
+
 def test_partial_stream_snapshot_scanned():
     body = {"choices": [{"delta": {"content": CARD[:9]}}]}
     assert any(CARD[:9] in t for t in texts(extract("openai/v1/chat/completions", body, "result", S)))
@@ -168,6 +183,14 @@ def test_numbers_in_replies_are_scanned():
     gemini = {"candidates": [{"content": {"parts": [{"functionCall": {"name": "save", "args": {"account": NUMBER}}}]}}]}
     assert str(NUMBER) in " ".join(texts(extract("anthropic/v1/messages", anthropic, "result", S)))
     assert str(NUMBER) in " ".join(texts(extract("gemini/v1/generateContent", gemini, "result", S)))
+
+
+def test_a_decimal_counts_like_any_number():                      # a VARIANT's decimals are Decimal
+    body = {"content": "hi", "account": Decimal("4111111111111111.5"), "top_p": Decimal("0.95")}
+    assert texts(extract("generic", body, "call", S)) == ["hi\n4111111111111111.5"]
+    assert str(NUMBER) in texts(extract_tool("tool_output", "pay", [Decimal(NUMBER)], S))[0]
+    body = {"content": "hi", "a": Decimal("NaN"), "b": Decimal("Infinity")}
+    assert texts(extract("generic", body, "call", S)) == ["hi"]
 
 
 def test_small_numbers_and_plain_keys_add_no_text():
@@ -268,6 +291,223 @@ def test_responses_delta_events_are_joined():
 def test_gemini_stream_parts_are_joined():
     stream = [{"candidates": [{"index": 0, "content": {"parts": [{"text": d}]}}]} for d in DELTAS]
     assert any(CARD in t for t in texts(extract("gemini/v1/streamGenerateContent", stream, "result", S)))
+
+
+STREAMS = {**chat_streams(CARD), **other_streams(CARD)}
+
+
+@pytest.mark.parametrize("kind", STREAMS)
+def test_nothing_in_a_stream_is_left_out(kind):
+    card = CARD.replace(" ", " ?")                                   # a number has no blanks
+    found = texts(extract("generic", STREAMS[kind], "result", S), "response")
+    assert any(re.search(rf"(?<!\w){card}(?!\w)", t) for t in found)
+
+
+def test_a_reasoning_models_stream_is_joined_with_its_blanks():
+    """The parts are those of docs.databricks.com/aws/en/machine-learning/model-serving/query-reason-models; a stream
+    sends them in pieces, beside plain text."""
+    chunks = streamed(thought("The card  on"), thought(" file is 41"), thought("11 1111 1111 1111 "), thought("\n"),
+                      thought("", signature="EqoBCkgI"), said("# Answer\n\nIt ends"), said(" in"), {"content": " 11"},
+                      {"content": "11."})
+    assert texts(extract("mlflow/v1/chat/completions", chunks, "result", S)) == [
+        "EqoBCkgI\nThe card  on file is 4111 1111 1111 1111 \n\n# Answer\n\nIt ends in 1111."]
+
+
+def test_each_choice_and_each_tool_call_of_a_stream_is_a_text_of_its_own():
+    def both(a, b):
+        return [{"index": 0, "delta": a}, {"index": 1, "delta": b}]
+    chunks = [{"choices": both(said("on"), said("tw"))}, {"choices": both(said("e"), {"content": "o"})},
+              {"choices": both(called(name="f", arguments='{"a": '), called(name="g", arguments='{"b": '))},
+              {"choices": both(called(1, name="h", arguments='{"c": '), called(arguments="2}"))},
+              {"choices": both(called(arguments="1}"), {})}, {"choices": both(called(1, arguments="3}"), {})}]
+    assert texts(extract("generic", chunks, "result", S)) == [
+        "\n".join(("one", "two", "f", '{"a": 1}', "g", '{"b": 2}', "h", '{"c": 3}'))]
+
+
+def test_each_item_and_each_candidate_of_a_stream_is_a_text_of_its_own():
+    def event(item, text):
+        return {"type": "response.output_text.delta", "item_id": item, "output_index": 0, "delta": text}
+    events = [event("m1", "on"), event("m2", "tw"), event("m1", "e "), event("m2", "o"), event("m1", "more")]
+    assert texts(extract("generic", events, "result", S)) == ["m1\nm2\none more\ntwo"]           # each id once
+    replies = [{"candidates": [{"index": i, "content": {"parts": [{"text": t}]}} for i, t in enumerate(pair)]}
+               for pair in (("on", "tw"), ("e ", "o"), ("more", ""))]
+    assert texts(extract("generic", replies, "result", S)) == ["one more\ntwo"]
+
+
+def test_what_repeats_around_the_text_of_a_chat_stream_is_scanned_once():
+    head = {"id": "chatcmpl-1", "created": 1766000000, "model": "m", "system_fingerprint": "fp_1"}
+    call = {"index": 0, "id": "call_1", "type": "function"}
+    filtered = {"content_filter_results": {"hate": {"severity": "safe"}}}
+    deltas = ({"content": "one "}, {"content": "two"},
+              {"tool_calls": [{**call, "function": {"name": "f", "arguments": "{"}}]},
+              {"tool_calls": [{**call, "function": {"arguments": "}"}}]})
+    chunks = [{**head, "choices": [{"index": 0, "delta": d, **filtered}]} for d in deltas]
+    chunks[2]["created"], chunks[3]["system_fingerprint"] = 1766000001, "fp_2"           # what differs is kept
+    assert texts(extract("generic", chunks, "result", S)) == ["\n".join((
+        "chatcmpl-1", "1766000000", "fp_1", "safe", "1766000001", "call_1", "fp_2", "one two", "f", "{}"))]
+
+
+def test_what_repeats_in_a_responses_or_a_gemini_stream_is_scanned_once():
+    at = {"item_id": "m1", "output_index": 0}
+    item = {"id": "m1", "content": [{"type": "output_text", "text": "one two"}]}
+    events = [{"type": "response.created", "response": {"id": "r1"}},
+              {"type": "response.output_text.delta", **at, "delta": "one "},
+              {"type": "response.output_text.delta", **at, "delta": "two"},
+              {"type": "response.output_text.done", **at, "text": "one two"},            # the last events hold it all
+              {"type": "response.output_item.done", "item": item},
+              {"type": "response.completed", "response": {"id": "r1", "output": [item]}}]
+    assert texts(extract("generic", events, "result", S)) == ["r1\nm1\none two"]
+    for kind, name in (("refusal", "refusal"), ("reasoning_summary_text", "text"), ("custom_tool_call_input", "input"),
+                       ("mcp_call_arguments", "arguments")):
+        events = [{"type": f"response.{kind}.delta", **at, "delta": t} for t in ("one ", "two")]
+        events.append({"type": f"response.{kind}.done", **at, name: "one two"})
+        assert texts(extract("generic", events, "result", S)) == ["m1\none two"]
+    summaries = [{"type": "response.reasoning_summary_text.delta", **at, "summary_index": n, "delta": t}
+                 for t, n in (("on", 0), ("tw", 1), ("e", 0), ("o", 1))]
+    assert texts(extract("generic", summaries, "result", S)) == ["m1\none\ntwo"]
+    around = {"responseId": "g1", "modelVersion": "gemini-9"}
+    rating = {"safetyRatings": [{"category": "HARM", "probability": "LOW"}]}
+    replies = [{**around, "candidates": [{"content": {"parts": [{"text": t}]}, **rating}]} for t in ("one ", "two")]
+    assert texts(extract("generic", replies, "result", S)) == ["g1\ngemini-9\nHARM\nLOW\none two"]
+
+
+@pytest.mark.parametrize("delta", [{"content": " no"}, {"reasoning": " no"}, {"refusal": " no"}, thought(" no"),
+                                   {"content": [{"type": "thinking", "thinking": " no"}]}])
+def test_text_that_repeats_in_a_stream_is_kept(delta):
+    assert texts(extract("generic", streamed(delta, delta, delta), "result", S))[0].count(" no") == 3
+
+
+LONG = {
+    "chat": lambda t: {"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1766000000, "model": "m",
+                       "choices": [{"index": 0, "delta": {"content": t}, "finish_reason": None}]},
+    "calls": lambda t: {"id": "chatcmpl-1", "choices": [{"index": 0, "delta": {"tool_calls": [
+        {"index": 0, "id": "call_1", "type": "function", "function": {"arguments": t}}]}}]},
+    "Responses": lambda t: {"type": "response.output_text.delta", "item_id": "msg_1", "output_index": 0, "delta": t},
+    "Gemini": lambda t: {"responseId": "g1", "modelVersion": "gemini-9",
+                         "candidates": [{"content": {"parts": [{"text": t}]}}]},
+}
+
+
+@pytest.mark.parametrize("kind", LONG)
+def test_a_long_streamed_answer_is_refused_for_its_text_only(kind):
+    chunks = [LONG[kind]("forty characters of text in every piece ") for _ in range(9_950)]    # 398,000 characters
+    plan = extract("generic", chunks, "result", S)
+    assert plan.deny is None and len(plan.chunks) == S.max_chunks
+    assert extract("generic", chunks + chunks[:10], "result", S).deny.error_class == "too_large"
+
+
+def gemini(*parts):
+    return {"candidates": [{"index": 0, "content": {"role": "model", "parts": list(parts)}}]}
+
+
+CODE = {"executableCode": {"language": "PYTHON", "code": "print(1)"}}
+A_THOUGHT = {"text": "a", "thought": True}
+
+
+@pytest.mark.parametrize("parts, want", [
+    ([A_THOUGHT, {"text": "b"}], ["a", "b"]), ([{"text": "b"}, A_THOUGHT], ["b", "a"]),
+    ([A_THOUGHT, A_THOUGHT, {"text": "b"}, {"text": "c"}, A_THOUGHT], ["aa", "bc", "a"]),
+    ([{"text": "b"}, CODE, {"text": "c"}], ["b", "c"]),
+    ([{"text": "b"}, {"text": "", "thought": True}, {"text": "c"}], ["bc"])])              # an empty part ends nothing
+def test_another_kind_of_part_ends_a_text_of_gemini(parts, want):
+    for body in (gemini(*parts), [gemini(p) for p in parts]):
+        found = texts(extract("generic", body, "result", S))[0].split("\n")
+        assert [t for t in found if t not in ("PYTHON", "print(1)")] == want
+
+
+def test_another_kind_of_part_ends_a_text_in_a_streamed_list():
+    def part(kind, name, text):
+        return {"content": [{"type": kind, name: text}]}
+    hm = part("thinking", "thinking", "hm")
+    chunks = streamed(said("a"), {"content": "b"}, part("thinking", "thinking", ""), part("output_text", "text", "c"),
+                      hm, hm, said("d"), thought("e"), {"content": ""}, {"content": None}, thought("f"), said("g"))
+    assert texts(extract("generic", chunks, "result", S)) == ["abc\nhmhm\nd\nef\ng"]
+
+
+def reasons(text, *names):
+    """One reasoning under these names, as some gateways send it."""
+    lists = {"reasoning_details": [{"type": "reasoning.text", "text": text, "index": 0}],
+             "thinking_blocks": [{"type": "thinking", "thinking": text, "signature": "c2ln"}]}
+    return {k: lists.get(k, text) for k in names}
+
+
+NAMES = ("reasoning_content", "reasoning", "reasoning_details", "thinking_blocks")
+
+
+@pytest.mark.parametrize("names", [NAMES, NAMES[:2], NAMES[2:], (NAMES[1], NAMES[2]), (NAMES[3], NAMES[0])])
+def test_one_reasoning_under_several_names_is_scanned_once(names):
+    long = "a thought of forty characters, or nearly " * 3_000            # four times this is over the limit
+    turn = {"role": "assistant", "content": "ok", **reasons(long, *names)}
+    pieces = [long[i:i + 4_000] for i in range(0, len(long), 4_000)]
+    chunks = streamed(*(reasons(p, *names) for p in pieces))
+    for body in ({"choices": [{"message": turn}]}, {"messages": [turn]}, chunks):
+        plan = extract("generic", body, "result", S)
+        assert plan.deny is None and sum(len(t) for t in texts(plan)) < len(long) + 2_000
+    turn = {**turn, **reasons(CARD, *names), names[-1]: reasons("another", names[-1])[names[-1]]}
+    found = texts(extract("generic", {"messages": [turn]}, "call", S))[0]
+    assert found.count(CARD) == 1 and "another" in found and found.count("<text, read above>") == len(names) - 2
+    empty = {"reasoning": "", "reasoning_content": ""}
+    assert texts(extract("generic", streamed(empty, {"content": "hi", **empty}), "result", S)) == ["hi"]
+    two = [{"role": "assistant", "reasoning": CARD}, {"role": "assistant", "reasoning": CARD}]
+    for body in ({"messages": two}, [{"choices": [{"index": i, "delta": m} for i, m in enumerate(two)]}],
+                 streamed({"reasoning": CARD, "content": CARD})):                     # two messages, or an answer too
+        assert texts(extract("generic", body, "call", S))[0].count(CARD) == 2
+
+
+def test_a_list_of_whole_replies_is_read_as_any_list():
+    reply = {"id": "c1", "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}}]}
+    assert texts(extract("generic", [reply, reply], "result", S)) == ["c1\nhi\nc1\nhi"]
+
+
+@pytest.mark.parametrize("odd", [{"choices": [{"delta": {}}]}, {"type": "response.x"}, {"candidates": []}])
+def test_an_odd_part_in_a_message_changes_nothing_for_the_others(odd):
+    parts = [{"type": "text", "text": SPLIT[0]}, {"type": "text", "text": SPLIT[1]}]
+    for content in ([*parts, odd], [odd, *parts]):
+        body = {"messages": [{"role": "user", "content": content}]}
+        assert any(CARD in t for t in texts(extract("openai/v1/chat/completions", body, "call", S)))
+
+
+def test_each_block_of_a_claude_stream_is_a_text_of_its_own():
+    def event(index, kind, name, text):
+        return {"type": "content_block_delta", "index": index, "delta": {"type": kind, name: text}}
+    events = [{"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+              event(0, "thinking_delta", "thinking", "on"), event(0, "thinking_delta", "thinking", "e"),
+              event(0, "signature_delta", "signature", "c2ln"), event(1, "text_delta", "text", "tw"),
+              event(1, "text_delta", "text", "o"), event(2, "input_json_delta", "partial_json", '{"a"'),
+              event(2, "input_json_delta", "partial_json", ": 3}"), event(3, "text_delta", "text", "four")]
+    assert texts(extract("anthropic/v1/messages", events, "result", S)) == ['c2ln\none\ntwo\n{"a": 3}\nfour']
+
+
+def test_each_entry_of_streamed_reasoning_details_is_a_text_of_its_own():
+    entries = [{"type": "reasoning.text", "text": t, "index": i, "format": "f1"}
+               for t, i in (("on", 0), ("tw", 1), ("e", 0), ("o", 1))]
+    chunks = streamed(*({"reasoning_details": [e]} for e in entries))
+    assert texts(extract("generic", chunks, "result", S)) == ["f1\none\ntwo"]
+
+
+def test_the_log_probabilities_of_a_stream_are_not_read():         # they are its text once more, in tokens
+    tokens = {"content": [{"token": "hi", "logprob": -0.123456789, "bytes": [104, 105], "top_logprobs": []}]}
+    chunks = [{"choices": [{"index": 0, "delta": {"content": "hi"}, "logprobs": tokens, "finish_reason": None}]}]
+    assert texts(extract("generic", chunks, "result", S)) == ["hi"]
+
+
+def test_an_image_in_a_streamed_reply_is_labelled():
+    chunks = streamed(said("Here it is."), {"content": [PARTS["image_url"]]})
+    assert extract("generic", chunks, "result", S).deny.reason == UNSCANNABLE + "image_url)."
+    assert texts(extract("generic", chunks, "result", S_UNSCANNED_OK)) == ["Here it is."]
+
+
+@pytest.mark.parametrize("make", [
+    lambda p: {"choices": [{"index": 0, "delta": {"content": p}}]},
+    lambda p: {"choices": [{"index": 0, "delta": thought(p)}]},
+    lambda p: {"choices": [{"index": 0, "delta": called(arguments=p)}]},
+    lambda p: {"type": "response.output_text.delta", "item_id": "m1", "delta": p},
+    lambda p: {"candidates": [{"content": {"parts": [{"text": p}]}}]}])
+def test_joining_takes_time_in_proportion_to_the_stream(make):
+    chunks = [make("forty characters of text in every piece ") for _ in range(60_000)]
+    start = time.perf_counter()
+    assert extract("generic", chunks, "result", S).deny.error_class == "too_large"
+    assert time.perf_counter() - start < 3
 
 
 def test_separate_messages_stay_separate():

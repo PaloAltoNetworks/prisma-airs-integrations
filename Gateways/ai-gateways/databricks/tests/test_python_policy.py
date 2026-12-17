@@ -2,14 +2,19 @@ import json
 import pathlib
 import sys
 import types
+import urllib.error
+import urllib.request
+from decimal import Decimal
 
 import pytest
 
-from airs_core import AirsAnswer
+from airs_core import AirsAnswer, extract_tool
 from build_function import render_function_sql
+from events import chat_streams, other_streams, streamed
 from helpers import ANSWERS, CARD, CFG, S
 import policy_entry
 from policy_entry import python_policy_decision
+from test_core_verdict import FakeOpener
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FN, SECRET_FQN = "main.airs.airs_policy", "main.airs.airs_api_key"
@@ -87,8 +92,8 @@ def test_sql_shape_and_no_key():
     assert "example-airs-profile" in sql and "sekret" not in sql
 
 
-def test_rendered_body_runs_end_to_end_offline(monkeypatch):
-    """Runs the exact function body with a stand-in Databricks secrets module and VARIANT type."""
+def _rendered(monkeypatch):
+    """The exact function body, called with an event, a stand-in Databricks secrets module and a VARIANT type."""
     body = _sql().split("$$")[1]
     src = "def _policy(event, config):\n" + "\n".join("    " + ln for ln in body.splitlines())
     secrets_mod = types.ModuleType("databricks.secrets")
@@ -109,8 +114,40 @@ def test_rendered_body_runs_end_to_end_offline(monkeypatch):
 
     scope: dict = {}
     exec(compile(src, "airs_policy", "exec"), scope)
-    out = scope["_policy"](Variant(ev(data={"messages": [{"role": "user", "content": "hi"}]})), Variant({}))
+    return lambda event: scope["_policy"](Variant(event), Variant({}))
+
+
+def test_rendered_body_runs_end_to_end_offline(monkeypatch):
+    out = _rendered(monkeypatch)(ev(data={"messages": [{"role": "user", "content": "hi"}]}))
     assert out == {"decision": {"result": "DENY", "reason": "Prisma AIRS could not scan this request."}}
+
+
+def test_the_rendered_body_reads_json_escapes_as_the_core_does(monkeypatch):
+    sent = []
+
+    class Opener:
+        """Stands in for the connection to Prisma AIRS."""
+        def open(self, req, timeout=None):
+            sent.append(json.loads(req.data)["contents"][0]["tool_event"]["output"])
+            raise urllib.error.URLError("offline test")
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Opener())
+    note = json.dumps({"note": f"The card on file\n{CARD}", "link": "https://example.com/a"}).replace("/", "\\/")
+    result = {"content": [{"type": "text", "text": note}], "structuredContent": {"log": f"\x1b[32mok\x1b[0m\n{CARD}"}}
+    _rendered(monkeypatch)(ev(type="response", data=result))
+    assert sent == [c.text for c in extract_tool("tool_output", "lookup", result, S).chunks]
+    assert "\\n " + CARD in sent[0] and "\n" + CARD in sent[0] and "https://example.com/a" in sent[0]
+
+
+def test_the_rendered_body_blocks_the_card_wherever_a_stream_has_it(monkeypatch):
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: FakeOpener())
+    rendered = _rendered(monkeypatch)
+    for kind, body in {**chat_streams(CARD), **other_streams(CARD)}.items():
+        if "number" not in kind:                                   # those go without the card's blanks
+            assert rendered(ev(type="response", data=body))["decision"]["result"] == "DENY", kind
+    long = [{"id": "chatcmpl-1", "created": 1766000000, **c} for c in streamed({"content": "hi"}) * 10_000]
+    assert rendered(ev(type="response", data=long)) == {"decision": {"result": "ALLOW"}}
+    paid = ev(data={"messages": [{"role": "user", "content": "hi"}], "amount": Decimal("12.50"), "note": CARD})
+    assert rendered(paid)["decision"]["result"] == "DENY"
 
 
 def test_the_command_line_prints_the_function_with_the_lab_proven_defaults(capsys):

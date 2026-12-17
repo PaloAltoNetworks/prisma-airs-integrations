@@ -14,7 +14,9 @@ import urllib.error
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from itertools import groupby
 
 US_URL = "https://service.api.aisecurity.paloaltonetworks.com/v1/scan/sync/request"
 
@@ -284,6 +286,89 @@ def decide(answers: list, cfg: PolicyConfig, settings: Settings) -> Verdict:
     return verdict("ALLOW", None, None)
 
 
+# ---------------------------------------------------------------- escapes
+
+# JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and
+# \uXXXX and \/ go as the characters they stand for: the scan gets a text as the model reads it. A terminal's control
+# sequences (its colours, say) end in a letter too, and are read in the same way.
+AROUND = 256                        # characters on each side of an escape that are scanned again, with it read
+PASSES = 4                          # an escape can be written in escapes itself
+_BREAKS = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+_MARKS = re.compile(r"[\\\x1b\x9b]")
+# In JSON: each escape, from left to right; then the ones that the next character would run into, colour codes included
+# ("ESC [" and a letter can also start a word, so such a code only counts before a number).
+_PAIR = re.compile(r"\\(?:u([0-9a-fA-F]{4})|.)", re.S)
+_BEFORE_A_WORD = re.compile(r'(?<!\\)((?:\\\\)*\\(?:(?:[bfnrt]|u00[01][0-9a-fA-F](?!\[))(?=[^\s"\\])|'
+                            r'u001[bB]\[(?:[0-?]+[A-Za-z](?=[^\s"\\])|[A-Za-z](?=[0-9]))))')
+# In any text: an escape, with the backslashes that its depth of JSON in JSON gives it, and a terminal's sequence.
+_ESCAPE = re.compile(r'(?<!\\)(\\+)(?:u([0-9a-fA-F]{4})|([bfnrt])(?=[^\s"\\]|\\+u)|/)')
+_SEQUENCE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[!-/]*[0-~]")
+_TO_READ = re.compile(f"{_ESCAPE.pattern}|{_SEQUENCE.pattern}")
+_WORD_AND_NUMBER = re.compile(r"(?<=[^\W\d])\x9b+(?=\d)|(?<=\d)\x9b+(?=[^\W\d])")    # with sequences between them
+
+
+def _whole(text: str) -> str:
+    """The halves of a surrogate pair become its character, a half alone U+FFFD."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _legible(text: str) -> str:
+    """JSON with its escapes read in place. It stays JSON, so a quote, a backslash and a control character stay escapes,
+    and hardly gets longer: a space follows an escape that the next character would run into."""
+    def character(m):
+        if not m[1]:
+            return "/" if m[0] == "\\/" else m[0]
+        c = chr(int(m[1], 16))
+        return m[0] if c < " " else "\\" + c if c in '"\\' else c
+    return _BEFORE_A_WORD.sub(r"\1 ", _whole(_PAIR.sub(character, text)))
+
+
+def _character(m) -> str:
+    """What an escape stands for. 1, 2, 4 or 8 backslashes are one escape, at some depth of JSON in JSON; of any other
+    number one is the text's own."""
+    c = chr(int(m[2], 16)) if m[2] else _BREAKS.get(m[3], "/")
+    return c if len(m[1]) & (len(m[1]) - 1) == 0 else "\\" + c
+
+
+def _reread(text: str) -> str:
+    """The places around the escapes in a text with these read, pass after pass, then without a terminal's sequences (a
+    space stays between a word and a number); "" when there is nothing to read."""
+    places: list = []
+    for m in _TO_READ.finditer(text):
+        start, stop = max(0, m.start() - AROUND), m.end() + AROUND
+        if places and start <= places[-1][1]:
+            places[-1][1] = stop
+        else:
+            places.append([start, stop])
+    near, out = "\n".join(text[start:stop] for start, stop in places), []
+    for _ in range(PASSES):
+        near, found = _ESCAPE.subn(_character, near)
+        if not found:
+            break
+        out.append(near)
+    if _SEQUENCE.search(near):
+        out.append(_WORD_AND_NUMBER.sub(" ", _SEQUENCE.sub("\x9b", near)).replace("\x9b", ""))
+    return _whole("\n".join(out))
+
+
+def _as_read(text: str) -> str:
+    """What is scanned for a text. A JSON object or list is read in place, then what its strings hold (JSON again,
+    colours). Any other text goes as it is, followed by the places around its escapes, read."""
+    found, value = [text], None
+    if "\\" in text:
+        try:
+            value = json.loads(text, object_pairs_hook=list)
+        except (ValueError, RecursionError):    # not JSON, or nested deeper than Python reads
+            pass
+    if isinstance(value, list):                 # an object is the list of its pairs
+        found, text = [value], _legible(text)
+    for node in found:                          # grows as it goes, to every string and name in the JSON
+        if isinstance(node, (list, tuple)):
+            found += node
+    more = _reread("\n".join(s for s in found if isinstance(s, str) and _MARKS.search(s)))
+    return f"{text}\n{more}" if more else text
+
+
 # ---------------------------------------------------------------- extraction and chunking
 
 KNOWN_API_TYPES = ("mlflow/v1/chat/completions", "mlflow/v1/embeddings", "mlflow/v1/responses",
@@ -297,9 +382,13 @@ NON_TEXT_PART_TYPES = frozenset({"image_url", "input_image", "image", "input_aud
                                  "video", "input_video", "image_generation_call", "computer_screenshot"})
 IMAGE_EVENT_PREFIX = "response.image_generation_call."    # streamed image generation (partial images)
 TOOL_USE_TYPES = frozenset({"tool_use", "server_tool_use", "mcp_tool_use"})
+NUMBERS = (int, float, Decimal)     # a VARIANT's decimals are Decimal
 MIN_NUMBER_DIGITS = 7               # numbers this long are scanned (cards, accounts); counts and limits are not
 TEXT_PART_TYPES = frozenset({"text", "input_text", "output_text"})   # parts of one message: joined with no break
 TEXT_DOCUMENT_SOURCES = frozenset({"text", "content"})
+REASONING = ("reasoning_content", "reasoning", "reasoning_details", "thinking_blocks")   # one text, under up to 4 names
+DELTA_MEMBERS = {"reasoning_details": ("text", "summary"), "thinking_blocks": ("thinking",), "audio": ("transcript",),
+                 "function_call": ("name", "arguments")}    # objects or lists of them, and the text they hold in pieces
 NON_TEXT_KEYS = {"inlineData": "inline_data", "inline_data": "inline_data", "fileData": "file_data",
                  "file_data": "file_data"}
 _URL = re.compile(r"(?i)https?://")
@@ -332,10 +421,10 @@ def _is_int_list(value) -> bool:
 
 def _number_text(value):
     """A number long enough to carry a card or account number, as text; None for short numbers and booleans."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value in (float("inf"),
-                                                                                                     float("-inf")):
+    if isinstance(value, bool) or not isinstance(value, NUMBERS) or value != value or value in (float("inf"),
+                                                                                                float("-inf")):
         return None
-    text = str(value) if isinstance(value, int) else repr(value)
+    text = str(value)
     return text if sum(c.isdigit() for c in text) >= MIN_NUMBER_DIGITS else None
 
 
@@ -357,94 +446,199 @@ def _add(texts: list, value: str) -> None:
         texts.append(value.encode("utf-8", "replace").decode("utf-8"))
 
 
-def _is_chat_chunks(node: list) -> bool:
-    return bool(node) and all(isinstance(x, dict) and isinstance(x.get("choices"), list) for x in node) and any(
-        isinstance(c, dict) and isinstance(c.get("delta"), dict) for x in node for c in x["choices"])
+def _is_chat_chunk(x) -> bool:
+    return isinstance(x, dict) and isinstance(x.get("choices"), list)
+
+
+def _has_delta(x) -> bool:
+    return _is_chat_chunk(x) and any(isinstance(c, dict) and isinstance(c.get("delta"), dict)
+                                     for c in x["choices"])
+
+
+def _is_response_event(x) -> bool:
+    return isinstance(x, dict) and str(x.get("type", "")).startswith("response.")
+
+
+def _is_gemini_reply(x) -> bool:
+    return isinstance(x, dict) and isinstance(x.get("candidates"), list)
+
+
+def _is_claude_event(x) -> bool:
+    return isinstance(x, dict) and x.get("type") in ("content_block_start", "content_block_delta")
+
+
+def _pieces(node: list, is_piece, texts: list, unscannable: set, key) -> list:
+    """The pieces of a stream in a list. What stands between them is read as in any list."""
+    pieces: list = []
+    for one, run in groupby(node, is_piece):
+        if one:
+            pieces += run
+        else:
+            _walk_list(list(run), texts, unscannable, key)
+    return pieces
+
+
+def _listed(value) -> list:
+    return value if isinstance(value, list) else [value]
+
+
+def _without(node: dict, *names: str) -> dict:
+    return {k: v for k, v in node.items() if k not in names}
+
+
+def _add_once(node: dict, texts: list, unscannable: set, seen: set) -> None:
+    """What comes around the text in a piece of a stream. Most of it (id, date) is the same in every piece, so each
+    value is added once."""
+    found: list = []
+    _walk(node, found, unscannable)
+    texts += [t for t in dict.fromkeys(found) if t not in seen]
+    seen.update(found)
+
+
+def _take(joined: dict, slot: tuple, node: dict, *names: str) -> dict:
+    """Puts these members of a piece of a stream, where they are text, behind what came before in the same slot. Returns
+    the other members."""
+    for k in names:
+        if isinstance(node.get(k), str):
+            joined.setdefault((*slot, k), []).append(node[k])
+    return {k: v for k, v in node.items() if k not in names or not isinstance(v, str)}
+
+
+def _noted(found: list, said: set) -> list:
+    """The reasoning of one message: what another of its names already said goes as a short note."""
+    out = ["<text, read above>" if t in said else t for t in found]
+    said.update(found)
+    return out
+
+
+def _run(runs: dict, place: tuple, kind: str) -> tuple:
+    """The slot of a piece in a place where kinds of text follow one another: another kind ends the text before it, an
+    empty piece (kind "") doesn't."""
+    n, last = runs.get(place, (0, ""))
+    if kind not in ("", last):
+        n += 1
+        runs[place] = n, kind
+    return (*place, n)
 
 
 def _join_chat_chunks(node: list, texts: list, unscannable: set) -> None:
-    """A streamed chat reply as chunks: content, reasoning and each tool call's arguments joined per choice."""
-    content, reasoning, tools = {}, {}, {}
+    """A streamed chat reply as chunks: content, reasoning and each tool call's name and arguments joined per choice.
+    Content is text or, from Databricks' reasoning models, a list of parts. The rest is read as in a whole reply, but
+    for log probabilities (the text once more, in tokens)."""
+    joined: dict = {}
+    runs: dict = {}
+    seen: set = set()
     for chunk in node:
-        _walk_except(chunk, ("choices",), texts, unscannable)
+        _add_once(_without(chunk, "choices"), texts, unscannable, seen)
         for choice in chunk["choices"]:
-            if not isinstance(choice, dict):
+            if not isinstance(choice, dict) or not isinstance(choice.get("delta"), dict):
+                _walk(choice, texts, unscannable)
                 continue
-            i = choice.get("index", 0)
-            _walk_except(choice, ("delta", "index", "finish_reason", "logprobs"), texts, unscannable)
-            delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
-            if isinstance(delta.get("content"), str):
-                content[i] = content.get(i, "") + delta["content"]
-            for rk in ("reasoning_content", "reasoning"):
-                if isinstance(delta.get(rk), str):
-                    reasoning[i] = reasoning.get(i, "") + delta[rk]
-            for tc in delta.get("tool_calls") or []:
-                if not isinstance(tc, dict):
+            _add_once(_without(choice, "delta", "logprobs"), texts, unscannable, seen)
+            i = str(choice.get("index", 0))
+            delta = _take(joined, (i,), choice["delta"], "reasoning_content", "reasoning", "refusal")
+            for part in _listed(delta.pop("content", None)):
+                part = {"type": "text", "text": part} if isinstance(part, str) else part
+                if isinstance(part, dict):
+                    kind = "text" if str(part.get("type")) in TEXT_PART_TYPES else str(part.get("type"))
+                    slot = _run(runs, (i, "content"), "" if "" in (part.get("text"), part.get("thinking")) else kind)
+                    for k in ("summary", "thinking"):
+                        if isinstance(part.get(k), (dict, list)):
+                            part = {**part, k: [_take(joined, (*slot, n), s, "text") if isinstance(s, dict) else s
+                                                for n, s in enumerate(_listed(part[k]))]}
+                    part = _take(joined, slot, part, "text", "thinking")
+                _walk(part, texts, unscannable)
+            for call in _listed(delta.pop("tool_calls", None)):
+                if not isinstance(call, dict):
+                    _walk(call, texts, unscannable)
                     continue
-                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
-                slot = tools.setdefault((i, tc.get("index", 0)), {"name": "", "args": ""})
-                slot["name"] += fn.get("name") if isinstance(fn.get("name"), str) else ""
-                slot["args"] += fn.get("arguments") if isinstance(fn.get("arguments"), str) else ""
-                _walk_except(tc, ("function", "index", "type"), texts, unscannable)
-            _walk_except(delta, ("content", "tool_calls", "role", "reasoning_content", "reasoning"), texts,
-                         unscannable)
-    for joined in (*content.values(), *reasoning.values(), *(f"{t['name']} {t['args']}" for t in tools.values())):
-        _add(texts, joined)
-
-
-def _is_response_events(node: list) -> bool:
-    return bool(node) and all(isinstance(x, dict) and str(x.get("type", "")).startswith("response.") for x in node)
+                for k in ("function", "custom"):
+                    if isinstance(call.get(k), dict):
+                        slot = (i, "call", str(call.get("index", 0)))
+                        call = {**call, k: _take(joined, slot, call[k], "name", "arguments", "input")}
+                _add_once(call, texts, unscannable, seen)
+            for k, names in DELTA_MEMBERS.items():
+                for n, part in enumerate(_listed(delta.pop(k, None))):
+                    if isinstance(part, dict):
+                        part = _take(joined, (i, k, str(part.get("index", n))), part, *names)
+                        _add_once(part, texts, unscannable, seen)
+                    else:
+                        _walk(part, texts, unscannable)
+            _walk(delta, texts, unscannable)
+    said: dict = {}
+    for slot, pieces in joined.items():
+        found: list = []
+        _add(found, "".join(pieces))
+        texts += _noted(found, said.setdefault(slot[0], set())) if slot[1] in REASONING else found
 
 
 def _join_response_events(node: list, texts: list, unscannable: set) -> None:
-    """Streamed Responses events: text and function-call argument deltas joined per output item."""
-    joined = {}
+    """Streamed Responses events: the deltas of a text, a refusal, a summary or a call's input joined per output item.
+    The last events hold the whole text again: it is added once."""
+    joined: dict = {}
+    seen: set = set()
     for ev in node:
-        kind = ev.get("type")
-        if kind in ("response.output_text.delta", "response.function_call_arguments.delta",
-                    "response.reasoning_text.delta") and isinstance(ev.get("delta"), str):
-            slot = (kind, ev.get("output_index", 0), ev.get("content_index", 0), ev.get("item_id"))
-            joined[slot] = joined.get(slot, "") + ev["delta"]
-            _walk_except(ev, ("delta", "type", "item_id", "output_index", "content_index", "sequence_number"),
-                         texts, unscannable)
+        _add_once(_without(ev, "delta"), texts, unscannable, seen)
+        kind, delta = ev["type"], ev.get("delta")
+        if isinstance(delta, str) and str(kind).endswith(".delta"):
+            slot = (kind, *(str(ev.get(k, 0)) for k in ("output_index", "content_index", "summary_index", "item_id")))
+            joined.setdefault(slot, []).append(delta)
         else:
-            _walk(ev, texts, unscannable)
-    for value in joined.values():
-        _add(texts, value)
+            _walk(delta, texts, unscannable, "delta")
+    for text in map("".join, joined.values()):
+        if text not in seen:
+            _add(texts, text)
 
 
-def _is_gemini_stream(node: list) -> bool:
-    return bool(node) and all(isinstance(x, dict) and isinstance(x.get("candidates"), list) for x in node)
+def _join_claude_events(node: list, texts: list, unscannable: set) -> None:
+    """Streamed Claude events: each content block's text, thinking or tool input joined by its index."""
+    joined: dict = {}
+    seen: set = set()
+    for ev in node:
+        _add_once(_without(ev, "content_block", "delta"), texts, unscannable, seen)
+        for part in (ev.get("content_block"), ev.get("delta")):
+            if isinstance(part, dict):
+                part = _take(joined, (str(ev.get("index", 0)),), part, "text", "thinking", "partial_json")
+            _walk(part, texts, unscannable)
+    for pieces in joined.values():
+        _add(texts, "".join(pieces))
 
 
 def _join_gemini_stream(node: list, texts: list, unscannable: set) -> None:
-    """Streamed Gemini responses: each candidate's text parts joined across the stream."""
-    joined = {}
+    """Streamed Gemini responses: each candidate's text parts joined across the stream, until another kind of part."""
+    joined: dict = {}
+    runs: dict = {}
+    seen: set = set()
     for resp in node:
-        _walk_except(resp, ("candidates",), texts, unscannable)
+        _add_once(_without(resp, "candidates"), texts, unscannable, seen)
         for cand in resp["candidates"]:
-            if not isinstance(cand, dict):
+            if not isinstance(cand, dict) or not isinstance(cand.get("content"), dict):
+                _walk(cand, texts, unscannable)
                 continue
-            i = cand.get("index", 0)
-            _walk_except(cand, ("content", "index"), texts, unscannable)
-            content = cand.get("content") if isinstance(cand.get("content"), dict) else {}
-            _walk_except(content, ("parts", "role"), texts, unscannable)
-            for part in content.get("parts") or []:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
-                    joined[i] = joined.get(i, "") + part["text"]
-                    _walk_except(part, ("text",), texts, unscannable)
-                else:
-                    _walk(part, texts, unscannable)
-    for value in joined.values():
-        _add(texts, value)
+            _add_once(_without(cand, "content"), texts, unscannable, seen)
+            _add_once(_without(cand["content"], "parts"), texts, unscannable, seen)
+            for part in _listed(cand["content"].get("parts")):
+                if isinstance(part, dict):
+                    text = part.get("text")
+                    kind = "other" if not isinstance(text, str) else "thought" if part.get("thought") else "text"
+                    slot = _run(runs, (str(cand.get("index", 0)),), "" if text == "" else kind)
+                    part = _take(joined, slot, part, "text")
+                _walk(part, texts, unscannable)
+    for pieces in joined.values():
+        _add(texts, "".join(pieces))
 
 
 def _walk_list(node: list, texts: list, unscannable: set, key) -> None:
-    """Consecutive text parts are one text (a message's content, joined with no break); other items one by one."""
-    buffer = None
+    """Consecutive text parts are one text (a message's content, joined with no break), but a thought and an answer of
+    Gemini's are two; other items one by one."""
+    buffer, thought = None, False
     for item in node:
         if isinstance(item, dict) and isinstance(item.get("text"), str) and (
                 item.get("type") in TEXT_PART_TYPES or ("type" not in item and key == "parts")):
+            if item["text"] and bool(item.get("thought")) != thought:
+                if buffer is not None:
+                    _add(texts, buffer)
+                buffer, thought = None, not thought
             buffer = (buffer or "") + item["text"]
             _walk_except(item, ("text", "type"), texts, unscannable)
             continue
@@ -462,7 +656,7 @@ def _has_content(node) -> bool:
         return bool(node.strip())
     if isinstance(node, bool) or node is None:
         return False
-    if isinstance(node, (int, float)):
+    if isinstance(node, NUMBERS):
         return True
     if isinstance(node, dict):
         return any((isinstance(k, str) and k.strip()) or _has_content(v) for k, v in node.items())
@@ -473,7 +667,7 @@ def _has_content(node) -> bool:
 
 def _json_text(node) -> str:
     try:
-        text = json.dumps(node, ensure_ascii=False, sort_keys=True)
+        text = json.dumps(node, ensure_ascii=False, sort_keys=True, default=str)     # a VARIANT's decimals, say
     except (TypeError, ValueError):
         text = str(node)
     return _utf8(text)
@@ -504,7 +698,7 @@ def _walk(node, texts: list, unscannable: set, key=None) -> None:
     if isinstance(node, str):
         if key not in NON_CONTENT_KEYS and node.strip():
             texts.append(node.encode("utf-8", "replace").decode("utf-8"))
-    elif isinstance(node, (int, float)):
+    elif isinstance(node, NUMBERS):
         num = _number_text(node)
         if num is not None and key not in NON_CONTENT_KEYS:
             texts.append(num)
@@ -535,11 +729,16 @@ def _walk(node, texts: list, unscannable: set, key=None) -> None:
         for k in node:
             if _odd_key(k):
                 _add(texts, k)
+        said: set = set()
         for k, v in node.items():
             if k in NON_TEXT_KEYS:
                 unscannable.add(NON_TEXT_KEYS[k])
             elif _tool_defined(node, k, v, key):
                 _add_json(texts, v)
+            elif k in REASONING:
+                found: list = []
+                _walk(v, found, unscannable, k)
+                texts += _noted(found, said)
             elif not (k in NON_CONTENT_KEYS and not isinstance(v, (dict, list))):
                 _walk(v, texts, unscannable, k)
     elif isinstance(node, list):
@@ -547,12 +746,14 @@ def _walk(node, texts: list, unscannable: set, key=None) -> None:
                                                                     for x in node))):
             unscannable.add("token_ids")
             return
-        if _is_chat_chunks(node):
-            _join_chat_chunks(node, texts, unscannable)
-        elif _is_response_events(node):
-            _join_response_events(node, texts, unscannable)
-        elif _is_gemini_stream(node):
-            _join_gemini_stream(node, texts, unscannable)
+        if any(map(_has_delta, node)):
+            _join_chat_chunks(_pieces(node, _is_chat_chunk, texts, unscannable, key), texts, unscannable)
+        elif any(map(_is_response_event, node)):
+            _join_response_events(_pieces(node, _is_response_event, texts, unscannable, key), texts, unscannable)
+        elif any(map(_is_gemini_reply, node)):
+            _join_gemini_stream(_pieces(node, _is_gemini_reply, texts, unscannable, key), texts, unscannable)
+        elif any(map(_is_claude_event, node)):
+            _join_claude_events(_pieces(node, _is_claude_event, texts, unscannable, key), texts, unscannable)
         else:
             _walk_list(node, texts, unscannable, key)
 
@@ -593,11 +794,16 @@ def chunk(kind: str, text: str, settings: Settings) -> list:
 
 
 def _plan(kind: str, texts: list, labels: tuple, settings: Settings) -> ScanPlan:
+    """The size limit counts the texts as they were sent: what reading their escapes adds makes the windows longer, not
+    more. Only its URLs can need more scans, up to twice max_chunks: measured, 8 scans take 1.7 s and 16 take 2.8 s."""
     text = "\n".join(texts)
-    if _chunk_count(len(text), settings) > settings.max_chunks:
+    windows = _chunk_count(len(text), settings)
+    if windows > settings.max_chunks or len(chunk(kind, text, settings)) > settings.max_chunks:
         return ScanPlan(unscannable=labels, deny=_deny(REASON_TOO_LARGE, "too_large"))
-    chunks = chunk(kind, text, settings)
-    if len(chunks) > settings.max_chunks:
+    text = "\n".join(_as_read(t) for t in texts)
+    size = -(-(len(text) + (windows - 1) * settings.overlap_chars) // windows)
+    chunks = chunk(kind, text, replace(settings, chunk_chars=max(size, settings.chunk_chars)))
+    if len(chunks) > 2 * settings.max_chunks:
         return ScanPlan(unscannable=labels, deny=_deny(REASON_TOO_LARGE, "too_large"))
     return ScanPlan(chunks=tuple(chunks), unscannable=labels)
 

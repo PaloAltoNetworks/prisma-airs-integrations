@@ -14,8 +14,9 @@ pub mod request;
 
 use serde_json::{Map, Value};
 
-use crate::airs::ToolEvent;
-use crate::extract::{declared_type, picture, reading, truncate, Extracted, Reading, Slot};
+use crate::airs::{ToolEvent, ToolMethod};
+use crate::escapes;
+use crate::extract::{declared_type, picture, reading, scanned, Extracted, Keep, Piece, Reading, Slot};
 
 /// The members of a JSON-RPC message. Anything else at a message's top level is extra content, and is scanned.
 pub const ENVELOPE: [&str; 6] = ["jsonrpc", "id", "method", "params", "result", "error"];
@@ -123,7 +124,7 @@ pub enum Sender {
     Client,
     /// The server, writing for the client, which hands its text to a model as it is. Only a binary slot is read for
     /// its bytes, and an icon is left out; every other string is scanned as written, whatever it looks like, because a
-    /// model reads it that way.
+    /// model reads it that way (and, as every text, with JSON's escapes in it read: see `escapes`).
     Server,
 }
 
@@ -336,16 +337,25 @@ pub(crate) fn text_scan(texts: Vec<String>, max_chars: usize) -> Option<Extracte
     if texts.is_empty() {
         return None;
     }
-    let (text, truncated) = truncate(texts.join("\n"), max_chars);
+    let pieces: Vec<Piece> = texts.into_iter().map(|text| Piece::new(text, None)).collect();
+    let (text, truncated) = scanned(&pieces, "\n", max_chars, Keep::First);
     Some(Extracted { text, truncated, slot: Slot::Multi })
 }
 
-/// A tool event, or, when its input and output together exceed the limit, the text of `sources` (the values the event
-/// was built from, each with its place and sender): AIRS cannot take a cut JSON string, so the content is scanned as
-/// text, cut only if its text is too.
+/// A tool event with the escapes of its JSON read, or, when its input and output together exceed the limit (counted as
+/// they were sent), the text of `sources` (the values the event was built from, each with its place and sender): AIRS
+/// cannot take a cut JSON string, so the content is scanned as text, cut only if its text is too.
 pub(crate) fn tool_or_text(event: ToolEvent, sources: &[(&Value, Place, Sender)], max_chars: usize) -> Scan {
     if event.input.chars().count() + event.output.chars().count() <= max_chars {
-        return Scan::Tool(event);
+        let read = |json: &str| match event.method {
+            ToolMethod::Call => scanned(&[Piece::new(json, None)], "", usize::MAX, Keep::First),
+            // A list stays the bare JSON array; its answer scans what reading the escapes inside its texts adds.
+            ToolMethod::List => (escapes::read(json, true).0.into_owned(), false),
+        };
+        let ((input, input_cut), (output, output_cut)) = (read(&event.input), read(&event.output));
+        if !input_cut && !output_cut {
+            return Scan::Tool(ToolEvent { input, output, ..event });
+        }
     }
     let mut texts = Vec::new();
     sources.iter().for_each(|(v, place, sender)| value_text(v, *place, *sender, &mut texts));
