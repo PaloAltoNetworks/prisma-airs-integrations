@@ -48,8 +48,8 @@ caller --> Unity AI Gateway --> model or MCP service
 - Unity Catalog and serverless compute.
 - For the Python Policy commands below:
   - a region that has Python service policies (see the table above) and a serverless SQL warehouse, used only to create the function;
-  - the workspace admin role, plus metastore admin for a policy on the whole metastore;
-  - the Databricks CLI (we used 1.31.0) and Python 3.9 or later on your machine;
+  - an account admin and a workspace admin to turn on the previews below. To attach a policy to one service you need `MANAGE` on it, and for the whole metastore you need to be metastore admin;
+  - the Databricks CLI 1.30.0 or later (we used 1.31.0) and Python 3.9 or later on your machine;
   - on a trial, an account made with a work email address. In our test, a trial made with a personal address could not resolve the AIRS host, with every preview on. Databricks has not confirmed the cause.
 - Previews:
   - in the account console (Previews): **Enhanced Unity AI Gateway (Beta)**;
@@ -69,7 +69,7 @@ These are the commands we ran to block traffic with one function, `airs_policy_v
 |---|---|---|
 | Covers | Only `chat_guarded` | Every model service in the metastore, `system.ai` models included |
 | Policy name | `airs_runtime` | `airs_metastore_models` |
-| Role | Workspace admin (what we used) | Metastore admin |
+| You need | `MANAGE` on the service and `EXECUTE` on the function. Whoever creates both has them | Metastore admin |
 | If AIRS is down or the key is wrong | Only that service stops answering | Every model stops answering |
 
 **Use one option at a time.** Start with A to prove that blocking works. To move to B, delete A's policy first (see "Switch or undo"). With both in place, both cover `chat_guarded`, and the refusals there named the metastore policy in our tests.
@@ -188,7 +188,11 @@ databricks policies create-policy -p airs-poc --json '{
 
 #### Option B: guard every model in the metastore
 
-This affects everyone who calls a model service in the metastore, from any workspace attached to it. Create the policy in `LOG` mode first: calls are scanned, and nothing is blocked.
+This affects everyone who calls a model service in the metastore, from any workspace attached to it.
+
+> **Check the other workspaces first.** Databricks looks at the workspace that sends the request. If that workspace is in a region without Python policies, or has one of the network settings listed under "Which deployment option", every model call from it is denied in Enforce mode.
+
+Create the policy in `LOG` mode first: calls are scanned, and nothing is blocked.
 
 ```bash
 databricks policies create-policy -p airs-poc --json '{
@@ -213,11 +217,11 @@ Send a few calls, check that their scans appear in Strata Cloud Manager, then st
 databricks policies update-policy METASTORE "<metastore name>" airs_metastore_models --update-mask service.mode -p airs-poc --json '{"service": {"mode": "ENFORCE"}}'
 ```
 
-MCP services need a policy of their own: the same body with another `name` (we used `airs_metastore_mcp`) and `"for_securable_type": "MCP_SERVICE"`.
+This covers model services only. Tool calls need a second policy: see "Guard MCP tool calls (optional)". Model provider services are a separate type too, and we didn't test them.
 
 #### Test it
 
-Wait about two minutes after any policy change. The card number is a public test number. For Option B, you can also use a `system.ai` model name.
+Wait about two minutes after any policy change, deletes included. The card number is a public test number. If you only set up Option B, `chat_guarded` doesn't exist: use `system.ai.gpt-oss-20b` as the model in both commands.
 
 ```bash
 databricks api post /ai-gateway/mlflow/v1/chat/completions -p airs-poc --json '{"model": "workspace.poc_airs.chat_guarded", "max_tokens": 1500, "messages": [{"role": "user", "content": "What is a data warehouse?"}]}'
@@ -230,10 +234,64 @@ The first should be answered. The second should return `Blocked by Prisma AIRS: 
 
 | You see | Meaning |
 |---|---|
+| `the policy function could not start in time` | Normal on the first calls, while Databricks prepares the function. Try again |
 | `Prisma AIRS could not scan this request.` | AIRS can't be reached, or gave no valid answer. Check the networking preview |
 | `API key not accepted by Prisma AIRS` | Wrong key, or a key from another tenant or region |
 | `request or profile not accepted` | The security profile name doesn't match |
 | `Model service owner lacks EXECUTE` | Grant the service's owner `EXECUTE` on the model (see "Grants and side doors") |
+
+#### Guard MCP tool calls (optional)
+
+Options A and B check what goes to and from a **model**. An agent also calls **tools**, through MCP services, and a model policy doesn't see those calls. A policy applies to one type of service, set by `for_securable_type`, so tools need a policy of their own. It uses the same function, so there is nothing new to build, and it works next to Option A or B.
+
+| When | What AIRS scans | If flagged |
+|---|---|---|
+| Before the tool runs | The arguments, such as the code or query the agent sends | The tool never runs |
+| After the tool runs | The result | The caller gets an error instead of the result |
+
+This policy covers every MCP service in the metastore, so it needs the metastore admin role. It starts in `LOG` mode:
+
+```bash
+databricks policies create-policy -p airs-poc --json '{
+  "name": "airs_metastore_mcp",
+  "comment": "Prisma AIRS, every MCP service",
+  "on_securable_type": "METASTORE",
+  "on_securable_fullname": "<metastore name>",
+  "for_securable_type": "MCP_SERVICE",
+  "policy_type": "POLICY_TYPE_SERVICE",
+  "to_principals": ["account users"],
+  "service": {
+    "custom": {"python_function": {"function_name": "functions/workspace.poc_airs.airs_policy_v2"}},
+    "phases": ["PRE_CALL", "POST_CALL"],
+    "mode": "LOG",
+    "rank": 10}
+}'
+```
+
+Start blocking:
+
+```bash
+databricks policies update-policy METASTORE "<metastore name>" airs_metastore_mcp --update-mask service.mode -p airs-poc --json '{"service": {"mode": "ENFORCE"}}'
+```
+
+Wait about two minutes, then test with `system.ai.sandbox`, the MCP service from Databricks that runs code. You need `EXECUTE` on it. The sandbox ID `test` doesn't exist, so nothing runs and there is nothing to clean up:
+
+```bash
+databricks api post /ai-gateway/mcp-services/system.ai.sandbox -p airs-poc --json '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_code", "arguments": {"sandbox_id": "test", "code": "print(1 + 1)"}}}'
+```
+```bash
+databricks api post /ai-gateway/mcp-services/system.ai.sandbox -p airs-poc --json '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_code", "arguments": {"sandbox_id": "test", "code": "print(\"Budi, card 4111 1111 1111 1111\")"}}}'
+```
+
+The first passes AIRS and reaches the tool, which answers `Sandbox test was not found`. The second is stopped before the tool, with error `-32003` and `Blocked by Prisma AIRS: dlp. Scan ID <id>.` With real sandboxes, we also saw harmful results blocked: 10 of 10 harmful calls in each of two runs, some in the arguments and some in the result, while the normal calls ran.
+
+To remove it:
+
+```bash
+databricks policies delete-policy METASTORE "<metastore name>" airs_metastore_mcp -p airs-poc
+```
+
+**Not covered**, per [Databricks' documentation](https://docs.databricks.com/aws/en/data-governance/unity-catalog/service-policies/): tool lists and other MCP methods such as `resources/read` and `prompts/get`, custom MCP servers on Databricks Apps, and MCP endpoints that bypass Unity Gateway, such as the Genie Agent. To guard a single MCP service instead, set `on_securable_type` to `MCP_SERVICE` and `on_securable_fullname` to its full name. Databricks documents this; we didn't test it.
 
 #### Switch or undo
 
@@ -290,7 +348,7 @@ For Option B, use the same body with `METASTORE "<metastore name>" airs_metastor
   - Indonesian ID numbers (NIK) needed a custom data profile, and a number without the word NIK or KTP next to it was not caught reliably.
   - Three Gemini models had their answer to a harmless question blocked as `dlp` (one try each, cause unknown).
 - **Privacy.** The caller's identity is sent to AIRS with each scan, and API Violations shows the full prompt. Limit who can open it.
-- **In the UI instead of the CLI:** on the service, add a policy, choose Custom, then Custom function, then this function, and Full response evaluation. The form has no phase choice: the function sees the request, the reply and the whole conversation. We created our policies with the CLI and didn't set an evaluation mode, so check it there if your callers stream replies.
+- **In the UI instead of the CLI:** on the service, add a policy, choose Custom, then Custom function, then this function. The form has no phase choice: the function sees the request, the reply and the whole conversation. Keep Full response evaluation, the default, so that no part of a reply is released before it is scanned.
 
 ### Databricks App Adapter
 
