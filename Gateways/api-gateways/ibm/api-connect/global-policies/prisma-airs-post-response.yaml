@@ -1,0 +1,28 @@
+# Prisma AIRS for every API of one catalog on one gateway service: the reply check, as the post-response global policy.
+# It replaces a blocked reply with the refusal in the client's own format (no reject, so no catch is needed). IBM allows
+# one post-response global policy per gateway service of a catalog: where the catalog has one, add this step to it.
+# Upload:    apic global-policies:create ... prisma-airs-post-response.yaml
+# Designate: apic global-policies:get prisma-airs-post-response:1.0.0 ... --fields url   (writes GlobalPolicy.yaml)
+#            in GlobalPolicy.yaml, change the key url to global_policy_url, then
+#            apic global-policy-posthooks:create ... GlobalPolicy.yaml   (IBM: "Working with global policies")
+# It needs the request check before it (prisma-airs-pre-request.yaml): without the request step's hand-off a reply is
+# refused. It reads every reply whole before it decides, so a streamed reply reaches the client when it has ended, and
+# it refuses an event stream from an API it doesn't read: for catalogs whose APIs are all AI or MCP APIs.
+# Measured on DataPower: the post-flow runs after the API, also after the API's catch answered; it doesn't run when an
+# error ended the transaction (a reject no catch took, or an exception).
+global-policy: 1.0.0
+
+info:
+  name: prisma-airs-post-response
+  title: Prisma AIRS (response)
+  version: 1.0.0
+
+gateways:
+  - datapower-api-gateway
+
+assembly:
+  execute:
+    - prisma-airs:
+        version: 1.0.0
+        title: Prisma AIRS (response)
+        leg: response

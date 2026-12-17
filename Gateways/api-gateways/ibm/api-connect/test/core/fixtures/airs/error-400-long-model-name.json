@@ -1,0 +1,16 @@
+{
+ "what": "an ai_model of 101 ASCII characters",
+ "recorded_utc": "2026-12-11T11:42:22Z",
+ "status": 400,
+ "ms": 324,
+ "request_contents_shape": [
+  [
+   "prompt"
+  ]
+ ],
+ "body": {
+  "error": {
+   "message": "\"model name too long\"\n"
+  }
+ }
+}

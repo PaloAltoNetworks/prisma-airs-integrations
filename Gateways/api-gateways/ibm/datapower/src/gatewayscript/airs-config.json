@@ -1,0 +1,14 @@
+{
+  "prismaAirsEndpoint": "service.api.aisecurity.paloaltonetworks.com",
+  "currentProfile": "",
+  "enforcementMode": "enforce",
+  "failOpen": false,
+  "scanMessageRoles": "user",
+  "maxScanChars": 100000,
+  "truncationFailClosed": true,
+  "applyDlpMasking": false,
+  "allowDocumentReferences": false,
+  "mcpBatchLimit": 8,
+  "blockStatus": "native",
+  "appName": "Gateway"
+}

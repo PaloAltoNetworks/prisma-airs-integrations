@@ -1,0 +1,15 @@
+{
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "text": "Reply with exactly: AIRSIBM-MARKER ready"
+    }
+   ]
+  }
+ ],
+ "inferenceConfig": {
+  "maxTokens": 60
+ }
+}

@@ -1,0 +1,11 @@
+# The Prisma AIRS parts of a ContextForge service in Docker Compose: the plugin folder and its config file mounted read-only
+# into IBM's image, and the settings from config/gateway.env.example. Merge into your own service definition; your other
+# ContextForge settings (database, secrets, auth) stay as they are.
+services:
+  gateway:
+    image: ghcr.io/ibm/mcp-context-forge:v1.1.3@sha256:527b7e267387f8631d45380fcfec4a25f88e4b5a1a160ec80a1f3a8784f59c0f
+    env_file:
+      - ./gateway.env             # a copy of config/gateway.env.example with the key and profile filled in
+    volumes:
+      - ../prisma_airs:/app/plugins/prisma_airs:ro
+      - ../config/prisma-airs.yaml:/app/config/prisma-airs.yaml:ro

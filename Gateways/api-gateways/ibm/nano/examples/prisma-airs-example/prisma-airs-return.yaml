@@ -1,0 +1,12 @@
+kind: Return
+apiVersion: api.ibm.com/v1
+metadata:
+  name: prisma-airs-return
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  level: -1
