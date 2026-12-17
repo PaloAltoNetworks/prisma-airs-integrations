@@ -116,7 +116,8 @@ AIRS3_FMT['openai-responses'] = (function () {
             if (/^response\.output_item\.(added|done)$/.test(d.type) && AIRS3.isObject(d.item) && (d.item.type === 'function_call' || d.item.type === 'custom_tool_call')) {
                 names[idx] = d.item.name || names[idx] || '';
             }
-            var key = idx + ':' + d.type.replace(/\.(delta|done)$/, '');
+            // one text for each part of an item (content_index, or summary_index for a reasoning summary)
+            var key = [idx, d.type.replace(/\.(delta|done)$/, ''), d.content_index, d.summary_index].join(':');
             if (/\.delta$/.test(d.type) && typeof d.delta === 'string') { if (!texts[key]) { texts[key] = []; order.push(key); } texts[key].push(d.delta); }
         }
         for (var o = 0; o < order.length; o++) {

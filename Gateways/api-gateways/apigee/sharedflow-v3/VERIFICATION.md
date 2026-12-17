@@ -1,6 +1,6 @@
 # Verification record: PANW-AIRS v3, phases 1 to 3, v3.1 and v3.2
 
-This page records each phase 1, 2 and 3 claim about v3's behavior, each v3.1 claim (OAuth 2.0 tokens toward Prisma AIRS) and each v3.2 claim (the fixes from a review of v3.1), the result, and where it was measured. A claim that no real client or Prisma AIRS tenant can produce on demand is proven by unit tests only, and is marked so below. No mock stood in for Prisma AIRS in any live row.
+This page records each phase 1, 2 and 3 claim about v3's behavior, each v3.1 claim (OAuth 2.0 tokens toward Prisma AIRS) and each v3.2 claim (the fixes from a review of v3.1), the result, and where it was measured. What v3.2.1 changes ran in the unit suite only ([Not yet measured live](#not-yet-measured-live)). A claim that no real client or Prisma AIRS tenant can produce on demand is proven by unit tests only, and is marked so below. No mock stood in for Prisma AIRS in any live row.
 
 ## Environments
 
@@ -29,7 +29,7 @@ This page records each phase 1, 2 and 3 claim about v3's behavior, each v3.1 cla
 - **Clients:** Python 3.11 with httpx 0.28.1, the OpenAI SDK 3.48.0, the Google Gen AI SDK 3.0.0 and the Anthropic SDK 2.7.0, and Claude Code 2.1.321, on the VM. On 11 December, on the new project's VM: httpx 0.29.0, the OpenAI SDK 3.66.0, the Google Gen AI SDK 3.9.0 with google-auth 2.63.5, and the Anthropic SDK 2.20.0.
   - Claude Code can't trust the lab endpoint's certificate, because the endpoint sends only its leaf certificate. It reached Apigee through a bridge on the VM, listening on 127.0.0.1 only, which checks that certificate and passes each request through unchanged.
 - **Unit:**
-  - **v3:** `node test/run.js --v3`, 1016 cases with v3.2's (950 with v3.1's, 911 before it), on an offline emulator that runs the SharedFlow's own XML and JavaScript; seven of them also check the LLM example's path rule and its 404, read from its XML (V32E), and five the caller's API key in both example proxies and the README's Debug mask (V32S). Each case names a Prisma AIRS reply recorded from the lab's tenant. The emulator gives a new response message status 200 and no body, as Apigee does (L14), and empties the variable of a config map entry that isn't there (L26). `--auth=bearer` runs the same cases in bearer mode: 976 pass, and the 40 about the key or the mode itself are left out.
+  - **v3:** `node test/run.js --v3`, 1141 cases with v3.2.1's (1016 with v3.2's, 950 with v3.1's, 911 before it), on an offline emulator that runs the SharedFlow's own XML and JavaScript; seven of them also check the LLM example's path rule and its 404, read from its XML (V32E), and five the caller's API key in both example proxies and the README's Debug mask (V32S). Each case names a Prisma AIRS reply recorded from the lab's tenant. The emulator gives a new response message status 200 and no body, as Apigee does (L14), and empties the variable of a config map entry that isn't there (L26). `--auth=bearer` runs the same cases in bearer mode: 1101 pass, and the 40 about the key or the mode itself are left out.
   - **V2:** `node test/run.js` runs V2's bundle, which shows all 48 defects that have a V2 case.
 
 **When it ran:**
@@ -282,6 +282,7 @@ These can't be produced on demand by a real client or tenant, or can't be produc
 
 ## Not yet measured live
 
+- **v3.2.1, all of it:** JSON's escapes read before a scan, with its size and masking rules, a stream's thoughts, answers and tool calls scanned as texts of their own, and the reasoning members of a Chat Completions message. Unit cases V321; v3.2.1 hasn't run on Apigee yet, so the time its reading takes there isn't measured either. Offline, its time grew in step with the text, on texts up to 10,485,760 characters.
 - **v3.2's Responses API reads of programmatic tool calling results (`program_output`) and generated images:** Muse, the Responses API model the lab project can use, offers neither.
 - **v3.2, a call answered through the MCP example:** the lab's MCP server refused it (HTTP 403, above). The lab's own MCP proxies call the same SharedFlow and get answers.
 - **v3.2, four parts of `deploy.sh`:** the five-minute wait in bearer mode on a masked map, where it can't read the old mode back; `APIGEE_API_HOST`, which needs an organization with data residency (the lab's isn't one), `AIRS_ENDPOINT`, and the refusal of the placeholder profile. No live run used them, and the unit suite doesn't run `deploy.sh`. Offline, against stand-ins for gcloud, curl and sleep, every API call went to the host in `APIGEE_API_HOST`, `AIRS_ENDPOINT` was written to the config map as `airs_endpoint`, the placeholder was refused before any call, and on a masked map a run in bearer mode wrote the mode last, after the wait.

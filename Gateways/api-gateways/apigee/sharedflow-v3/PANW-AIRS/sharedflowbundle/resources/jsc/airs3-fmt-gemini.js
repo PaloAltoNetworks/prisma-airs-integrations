@@ -12,18 +12,31 @@ AIRS3_FMT['gemini'] = (function () {
     var QUIET = { text: 1, thought: 1, thoughtSignature: 1, thought_signature: 1 };    // read below, or opaque
     for (var f = 0; f < FIELDS.length; f++) { QUIET[FIELDS[f][0]] = 1; QUIET[FIELDS[f][1]] = 1; }
 
+    // A text as it was sent. In a stream's chunk (out.chunk) it is a piece of the answer or of a thought, white space alone
+    // included, which merged() puts together with the others.
+    function said(out, text, role, at, thought) {
+        if (!out.chunk || role === 'tool') { AIRS3.seg(out, text, role, at); }
+        else if (text !== '') { out.push({ text: text, thought: !!thought }); }
+    }
+    // The JSON of what stands beside a text: its metadata, or the members of its part that v3 has no name for.
+    function beside(out, value, role) {
+        var n = out.length;
+        AIRS3.seg(out, AIRS3.jsonText(value), role);
+        if (out.length > n) { out[n].beside = true; }
+    }
     // One part of a request or reply; `role` is its turn's role; `at` the part's path. Every field the part carries is read,
     // under its turn's role: a part is meant to hold one, but a body may hold more (a thought flag in a
     // user turn changes nothing).
     function part(p, role, at, out) {
         if (!AIRS3.isObject(p)) { return 'a part is not an object'; }
         for (var w = 0; w < FIELDS.length; w++) { if (p[FIELDS[w][0]] !== undefined && p[FIELDS[w][1]] !== undefined) { return 'a part names one field twice'; } }
-        if (typeof p.text === 'string') { AIRS3.seg(out, p.text, role, at.concat(['text'])); }
+        if (typeof p.text === 'string') { said(out, p.text, role, at.concat(['text']), p.thought); }
         var fc = pick(p, 'functionCall', 'function_call');
         if (fc !== undefined) { AIRS3.seg(out, AIRS3.toolCall(fc && fc.name, fc && fc.args), role); }
         var fr = pick(p, 'functionResponse', 'function_response');
         if (fr !== undefined) {
-            AIRS3.seg(out, (fr && fr.name ? fr.name + ': ' : '') + AIRS3.jsonText(fr && fr.response !== undefined ? fr.response : fr), 'tool');
+            var head = fr && fr.name ? fr.name + ': ' : '';
+            AIRS3.seg(out, head + AIRS3.jsonText(fr && fr.response !== undefined ? fr.response : fr), 'tool', null, head.length);
             // A multimodal function response's own parts (inline data, files): read as parts.
             var frp = AIRS3.isObject(fr) ? fr.parts : undefined, fk = p.functionResponse !== undefined ? 'functionResponse' : 'function_response';
             if (frp !== undefined && !AIRS3.isArray(frp)) { return 'a function response\'s parts is not a list'; }
@@ -52,7 +65,7 @@ AIRS3_FMT['gemini'] = (function () {
             // own members of QUIET only: a member named like an Object.prototype property (constructor) is not quiet
             if (!Object.prototype.hasOwnProperty.call(QUIET, k) || (k === 'text' && typeof p.text !== 'string') || (k === 'thought' && typeof p.thought !== 'boolean')) { AIRS3.put(rest, k, p[k]); n++; }
         }
-        if (n) { AIRS3.seg(out, AIRS3.jsonText(rest), role); }
+        if (n) { beside(out, rest, role); }
         return null;
     }
     // A candidate's log probabilities: see AIRS3.nonEmpty; the reply is then never masked.
@@ -61,7 +74,7 @@ AIRS3_FMT['gemini'] = (function () {
     }
     var state = { fixed: false };                                         // reset by reply()
     function content(c, role, at, out) {
-        if (typeof c === 'string') { AIRS3.seg(out, c, role, at); return null; }
+        if (typeof c === 'string') { said(out, c, role, at); return null; }
         if (!AIRS3.isObject(c)) { return 'a content is not an object'; }
         var parts = c.parts;
         if (parts === undefined) { return null; }
@@ -75,14 +88,17 @@ AIRS3_FMT['gemini'] = (function () {
             if (!AIRS3.isObject(cd)) { return 'a candidate is not an object'; }
             if (cd.content !== undefined) { var e = content(cd.content, 'assistant', at.concat([i, 'content']), out); if (e) { return e; } }
             var metas = [['groundingMetadata', 'grounding_metadata'], ['citationMetadata', 'citation_metadata'], ['urlContextMetadata', 'url_context_metadata']];
-            for (var m = 0; m < metas.length; m++) { var md = pick(cd, metas[m][0], metas[m][1]); if (md !== undefined) { AIRS3.seg(out, AIRS3.jsonText(md), 'assistant'); } }
+            for (var m = 0; m < metas.length; m++) { var md = pick(cd, metas[m][0], metas[m][1]); if (md !== undefined) { beside(out, md, 'assistant'); } }
             if (tokens(pick(cd, 'logprobsResult', 'logprobs_result'))) { state.fixed = true; }
         }
         return null;
     }
-    // A stream's chunks (a JSON array, or event-stream events): text joined per candidate, because chunks split words.
+    // A stream's chunks (a JSON array, or event-stream events), put together per candidate, because chunks split words. The
+    // pieces of a text go on without a break until another part (a tool call, a result, a file) or the change between a thought
+    // and the answer ends it; each of these is a text of its own. So is what stands beside a text, and the text goes on after it
+    // (AIRS3.addPiece).
     function merged(chunks) {
-        var texts = {}, order = [], out = [], i, j;
+        var texts = {}, open = {}, order = [], out = [], i, j, k;
         for (i = 0; i < chunks.length; i++) {
             var ch = chunks[i];
             if (!AIRS3.isObject(ch)) { return { unreadable: 'a stream chunk is not an object' }; }
@@ -92,13 +108,28 @@ AIRS3_FMT['gemini'] = (function () {
             for (j = 0; j < cs.length; j++) {
                 var idx = cs[j] && cs[j].index !== undefined ? cs[j].index : j;
                 var tmp = [];
+                tmp.chunk = true;
                 var e = candidates([cs[j]], [], tmp);
                 if (e) { return { unreadable: e }; }
-                if (texts[idx] === undefined) { texts[idx] = []; order.push(idx); }
-                for (var k = 0; k < tmp.length; k++) { texts[idx].push(tmp[k].text); }
+                if (texts[idx] === undefined) { texts[idx] = []; open[idx] = null; order.push(idx); }
+                for (k = 0; k < tmp.length; k++) {
+                    var s = tmp[k], t = open[idx];                       // t: the text that a piece may go on with
+                    if (s.thought === undefined) {
+                        texts[idx].push(s);
+                        if (!s.beside) { open[idx] = null; } else if (t) { t.parted = true; }
+                        continue;
+                    }
+                    if (!t || t.thought !== s.thought) { t = open[idx] = { thought: s.thought, pieces: [] }; texts[idx].push(t); }
+                    AIRS3.addPiece(t, s.text);
+                }
             }
         }
-        for (i = 0; i < order.length; i++) { AIRS3.seg(out, texts[order[i]].join(''), 'assistant'); }
+        for (i = 0; i < order.length; i++) {
+            for (k = 0; k < texts[order[i]].length; k++) {
+                var one = texts[order[i]][k];
+                AIRS3.seg(out, one.pieces ? one.pieces.join('') : one.text, 'assistant', null, one.head);
+            }
+        }
         return { segments: out, unreadable: null };
     }
 
