@@ -49,7 +49,7 @@ NAME = r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+"     # catalog.schema.name,
 
 
 def main(argv=None) -> None:
-    """Prints the CREATE FUNCTION statement; run it in a SQL editor. The key stays in the UC secret."""
+    """Prints the CREATE FUNCTION statement; run it with the SQL statements API (see README). The key stays in the UC secret."""
     import argparse
     import pathlib
     import re
