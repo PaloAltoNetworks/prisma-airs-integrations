@@ -6,18 +6,22 @@ Go module proxy into the local module cache:
 
 | Module | Version examined |
 |--------|------------------|
-| `github.com/aws/smithy-go` | v1.27.8 |
-| `github.com/aws/aws-sdk-go-v2` (core) | v1.43.6 |
-| `github.com/aws/aws-sdk-go-v2/service/bedrockruntime` | v1.57.3 |
-| `github.com/aws/aws-sdk-go-v2/config` | v1.32.37 |
+| `github.com/aws/smithy-go` | v1.31.2 |
+| `github.com/aws/aws-sdk-go-v2` (core) | v1.51.1 |
+| `github.com/aws/aws-sdk-go-v2/service/bedrockruntime` | v1.66.2 |
+| `github.com/aws/aws-sdk-go-v2/config` | v1.34.2 |
 
 File paths below are relative to each module root (as extracted under
-`$GOMODCACHE/github.com/aws/...@<version>/`).
+`$GOMODCACHE/github.com/aws/...@<version>/`). Since bedrockruntime v1.63.0 the
+service uses schema-based (de)serialization ("Enable schema-based
+(de)serialization for this service.", `CHANGELOG.md`); the seams below are the
+same as before that change, and sections (e)-(g) record what the change means
+for this hook.
 
 ## (a) Step order, and where SigV4 signing runs
 
 Every aws-sdk-go-v2 operation is executed through a smithy middleware stack of
-five steps. `smithy-go@v1.27.8/middleware/stack.go` (lines 9–24):
+five steps. `smithy-go@v1.31.2/middleware/stack.go` (lines 9–24):
 
 ```go
 // Stack provides protocol and transport agnostic set of middleware split into
@@ -55,7 +59,7 @@ func (s *Stack) HandleMiddleware(ctx context.Context, input interface{}, next Ha
 
 The `next` handler decorated last is the HTTP client itself — network I/O
 happens only inside the terminal handler, after every step
-(`smithy-go@v1.27.8/transport/http/client.go`, lines 58–63):
+(`smithy-go@v1.31.2/transport/http/client.go`, lines 58–63):
 
 ```go
 // Handle implements the middleware Handler interface, that will invoke the
@@ -66,9 +70,9 @@ func (c ClientHandler) Handle(ctx context.Context, input interface{}) (
 ) {
 ```
 
-**SigV4 signing is a Finalize-step middleware with ID `"Signing"`.** In current
-SDK versions each service package carries it in `auth.go`
-(`bedrockruntime@v1.57.3/auth.go`, lines 312–322):
+**SigV4 signing is a Finalize-step middleware with ID `"Signing"`.** Each
+service package carries it in `auth.go`
+(`bedrockruntime@v1.66.2/auth.go`, lines 316–326):
 
 ```go
 type signRequestMiddleware struct {
@@ -85,31 +89,31 @@ func (m *signRequestMiddleware) HandleFinalize(ctx context.Context, in middlewar
 ```
 
 registered on the Finalize step together with the rest of the auth chain
-(`bedrockruntime@v1.57.3/api_client.go`, lines 522–533):
+(`bedrockruntime@v1.66.2/api_client.go`, lines 619–630):
 
 ```go
 	if err := stack.Finalize.Add(&resolveAuthSchemeMiddleware{operation: operation, options: options}, middleware.Before); err != nil {
-		return err
+		return fmt.Errorf("add ResolveAuthScheme: %w", err)
 	}
 	if err := stack.Finalize.Insert(&getIdentityMiddleware{options: options}, "ResolveAuthScheme", middleware.After); err != nil {
-		return err
+		return fmt.Errorf("add GetIdentity: %v", err)
 	}
 	if err := stack.Finalize.Insert(&resolveEndpointV2Middleware{options: options}, "GetIdentity", middleware.After); err != nil {
-		return err
+		return fmt.Errorf("add ResolveEndpointV2: %v", err)
 	}
 	if err := stack.Finalize.Insert(&signRequestMiddleware{options: options}, "ResolveEndpointV2", middleware.After); err != nil {
-		return err
+		return fmt.Errorf("add Signing: %w", err)
 	}
 ```
 
 (The generic `SignHTTPRequestMiddleware` in the core module is the same story:
-`aws-sdk-go-v2@v1.43.6/aws/signer/v4/middleware.go` line 255 declares it
+`aws-sdk-go-v2@v1.51.1/aws/signer/v4/middleware.go` line 255 declares it
 "a `FinalizeMiddleware` implementation for SigV4" and line 290 implements
 `HandleFinalize`.)
 
 The retry loop is also a Finalize middleware, inserted **before** `"Signing"`
 so every retry attempt is re-signed inside it
-(`aws-sdk-go-v2@v1.43.6/aws/retry/middleware.go`, lines 82 and 469–471):
+(`aws-sdk-go-v2@v1.51.1/aws/retry/middleware.go`, lines 82 and 505–506):
 
 ```go
 func (r *Attempt) ID() string { return "Retry" }
@@ -126,7 +130,7 @@ operation, not once per retry attempt).
 ## (b) Aborting at Initialize: nothing downstream runs, and how the error surfaces
 
 At the Initialize step the middleware receives the operation's **typed input**
-(`smithy-go@v1.27.8/middleware/step_initialize.go`, lines 13–20):
+(`smithy-go@v1.31.2/middleware/step_initialize.go`, lines 13–20):
 
 ```go
 type InitializeInput struct {
@@ -140,7 +144,7 @@ type InitializeOutput struct {
 ```
 
 `Parameters` is exactly what the caller passed —
-`bedrockruntime@v1.57.3/api_client.go` line 320 hands the operation input
+`bedrockruntime@v1.66.2/api_client.go` lines 326–327 hand the operation input
 straight into the decorated stack:
 
 ```go
@@ -156,8 +160,8 @@ same holds for returning a fabricated `InitializeOutput` — the stack simply
 propagates whatever the outermost middleware returns.
 
 What the caller receives: `invokeOperation` wraps any error coming out of the
-stack in `*smithy.OperationError` (`bedrockruntime@v1.57.3/api_client.go`,
-lines 320–337):
+stack in `*smithy.OperationError` (`bedrockruntime@v1.66.2/api_client.go`,
+lines 327–343):
 
 ```go
 	result, metadata, err = decorated.Handle(ctx, params)
@@ -171,7 +175,7 @@ lines 320–337):
 	}
 ```
 
-and `OperationError` implements `Unwrap` (`smithy-go@v1.27.8/errors.go`,
+and `OperationError` implements `Unwrap` (`smithy-go@v1.31.2/errors.go`,
 lines 44–61):
 
 ```go
@@ -199,26 +203,24 @@ sent, or billed" semantics.
 
 The step that parses the HTTP response is the service's own
 `OperationDeserializer`, a Deserialize-step middleware
-(`bedrockruntime@v1.57.3/deserializers.go`, lines 235–266):
+(`bedrockruntime@v1.66.2/api_client.go`, lines 728–735 and 776–777):
 
 ```go
-type awsRestjson1_deserializeOpConverse struct {
+type deserializeResponseMiddleware struct {
+	options         *Options
+	operationSchema *smithy.OperationSchema
+	output          smithy.Deserializable
 }
 
-func (*awsRestjson1_deserializeOpConverse) ID() string {
+func (*deserializeResponseMiddleware) ID() string {
 	return "OperationDeserializer"
 }
-
-func (m *awsRestjson1_deserializeOpConverse) HandleDeserialize(ctx context.Context, in middleware.DeserializeInput, next middleware.DeserializeHandler) (
-	out middleware.DeserializeOutput, metadata middleware.Metadata, err error,
-) {
-	out, metadata, err = next.HandleDeserialize(ctx, in)
-	...
-	output := &ConverseOutput{}
-	out.Result = output
+...
+	err = m.options.Protocol.DeserializeResponse(ctx, m.operationSchema, TypeRegistry, resp, m.output)
+	out.Result = m.output
 ```
 
-with (`smithy-go@v1.27.8/middleware/step_deserialize.go`, lines 16–20):
+with (`smithy-go@v1.31.2/middleware/step_deserialize.go`, lines 16–20):
 
 ```go
 // DeserializeOutput provides the result returned by the next DeserializeHandler.
@@ -228,17 +230,10 @@ type DeserializeOutput struct {
 }
 ```
 
-A Deserialize middleware inserted before `"OperationDeserializer"`
-(`stack.Deserialize.Insert(m, "OperationDeserializer", middleware.Before)`)
-therefore sees `out.Result` already populated with the typed output when its
-`next` call returns, and may replace it. But note it sits **inside the retry
-loop** (Retry is Finalize, Deserialize is inner to Finalize), so it runs once
-per attempt.
-
-**The same replaced/inspected `Result` is equally visible at the Initialize
-step, after the whole stack has unwound** — each step's wrap handler forwards
-the result value upward unchanged. `step_finalize.go` lines 268–275 (the
-Serialize and Build wrappers are structurally identical):
+**The same `Result` is visible at the Initialize step, after the whole stack
+has unwound** — each step's wrap handler forwards the result value upward
+unchanged. `step_finalize.go` lines 268–275 (the Serialize and Build wrappers
+are structurally identical):
 
 ```go
 func (w finalizeWrapHandler) HandleFinalize(ctx context.Context, in FinalizeInput) (
@@ -267,12 +262,12 @@ func (w initializeWrapHandler) HandleInitialize(ctx context.Context, in Initiali
 So this hook implements **both legs in one Initialize middleware**: the code
 before `next` scans the typed input (prompt leg, pre-serialization, pre-sign),
 and the code after `next` receives the fully deserialized typed output —
-outside the retry loop, so a response is scanned exactly once — and may
-mutate or replace `out.Result` before the operation function returns it.
+outside the retry loop, so a reply is scanned exactly once — and may mutate or
+replace `out.Result` before the operation function returns it.
 
 Replacement must preserve the concrete type, because the operation function
 performs an unchecked type assertion
-(`bedrockruntime@v1.57.3/api_op_Converse.go`, lines 61–68):
+(`bedrockruntime@v1.66.2/api_op_Converse.go`, lines 67–74):
 
 ```go
 	result, metadata, err := c.invokeOperation(ctx, "Converse", params, optFns, c.addOperationConverseMiddlewares)
@@ -287,25 +282,25 @@ performs an unchecked type assertion
 
 Substitution feasibility per operation, from the output types:
 
-* **`Converse`** — feasible. `ConverseOutput` (api_op_Converse.go lines
-  175–196) is a plain exported struct: `Output types.ConverseOutput`
-  (satisfiable with `&types.ConverseOutputMemberMessage{Value: types.Message{...}}`,
-  types/types.go lines 769–773), `StopReason types.StopReason`
+* **`Converse`** — feasible. `ConverseOutput` (api_op_Converse.go line 254)
+  is a plain exported struct: `Output types.ConverseOutput` (satisfiable with
+  `&types.ConverseOutputMemberMessage{Value: types.Message{...}}`,
+  types/types.go line 1599), `StopReason types.StopReason`
   (`types.StopReasonContentFiltered = "content_filtered"`, types/enums.go
   line 981), `Usage *types.TokenUsage`, `Metrics *types.ConverseMetrics`.
 * **`InvokeModel`** — feasible. `InvokeModelOutput` (api_op_InvokeModel.go
-  lines 131–146) carries `Body []byte` and `ContentType *string`; a block
-  simply replaces the body bytes.
+  line 187) carries `Body []byte` and `ContentType *string`; a block or a
+  masked reply simply replaces the body bytes.
 * **`ConverseStream` / `InvokeModelWithResponseStream`** — **not feasible.**
   The stream lives in an unexported field only the deserializer can set
-  (api_op_ConverseStream.go lines 186–198):
+  (api_op_ConverseStream.go lines 264–292):
 
   ```go
   type ConverseStreamOutput struct {
   	eventStream *ConverseStreamEventStream
   	...
   }
-
+  ...
   // GetStream returns the type to interact with the event stream.
   func (o *ConverseStreamOutput) GetStream() *ConverseStreamEventStream {
   	return o.eventStream
@@ -314,11 +309,12 @@ Substitution feasibility per operation, from the output types:
 
   A fabricated output would return a nil stream and the caller's read loop
   would panic. **For the two streaming operations the hook is honest about
-  this: a block always surfaces as `*BlockedError`, even in respond mode**
-  (documented in the README).
+  this: a block always surfaces as `*BlockedError`, even in respond mode** —
+  from the call itself on the prompt leg, from the stream's `Err` on the
+  response leg (section (e)).
 
 Block metadata travels on `middleware.Metadata`
-(`smithy-go@v1.27.8/middleware/metadata.go`, lines 16–18, 24, 49: a
+(`smithy-go@v1.31.2/middleware/metadata.go`, lines 16–17, 24, 49: a
 `map[interface{}]interface{}` with `Get`/`Set`), which `invokeOperation`
 returns and the operation function stores on `out.ResultMetadata` (assertion
 quote above) — that is where the hook attaches its `BlockInfo` in respond
@@ -327,7 +323,7 @@ mode.
 ## (d) Registration: per client and per config
 
 `Options.APIOptions` is the SDK's public mutation seam
-(`bedrockruntime@v1.57.3/options.go`, lines 24–28):
+(`bedrockruntime@v1.66.2/options.go`, lines 25–29):
 
 ```go
 type Options struct {
@@ -339,24 +335,33 @@ type Options struct {
 
 Every operation invocation builds a fresh stack, adds the SDK's own
 middleware, then applies the client's `APIOptions` mutators
-(`bedrockruntime@v1.57.3/api_client.go`, lines 290–294 inside
+(`bedrockruntime@v1.66.2/api_client.go`, lines 287–301 inside
 `invokeOperation` — this runs after `addCommonMiddlewares` and the
 operation-specific registrations, so the standard middleware is already in
 place when ours is added):
 
 ```go
+	if err := c.addCommonMiddlewares(stack, options, opID); err != nil {
+		return nil, metadata, err
+	}
+
+	for _, fn := range stackFns {
+		if err := fn(stack, options); err != nil {
+			return nil, metadata, err
+		}
+	}
+
 	for _, fn := range options.APIOptions {
 		if err := fn(stack); err != nil {
 			return nil, metadata, err
 		}
-	}
 ```
 
 **Per client:** a functional option appends to `o.APIOptions` at construction
 — `bedrockruntime.NewFromConfig(awsCfg, prismaairs.WithProtection(cfg))`.
 
 **Per config:** `NewFromConfig` copies `cfg.APIOptions` into the client's
-options (`api_client.go`, lines 625–633):
+options (`api_client.go`, lines 815–823):
 
 ```go
 func NewFromConfig(cfg aws.Config, optFns ...func(*Options)) *Client {
@@ -367,7 +372,7 @@ func NewFromConfig(cfg aws.Config, optFns ...func(*Options)) *Client {
 ```
 
 and `config.WithAPIOptions` plants mutators on the shared `aws.Config`
-(`config@v1.32.37/load_options.go`, lines 850–862):
+(`config@v1.34.2/load_options.go`, lines 850–863):
 
 ```go
 // WithAPIOptions is a helper function to construct functional options
@@ -389,21 +394,99 @@ func WithAPIOptions(v []func(*middleware.Stack) error) LoadOptionsFunc {
 So `config.WithAPIOptions([]func(*middleware.Stack) error{prismaairs.APIOption(cfg)})`
 protects **every client later built from that `aws.Config`** — including
 clients for other AWS services, where the middleware is a harmless no-op
-because it type-switches on the four Bedrock Runtime input types
+because it type-switches on the Bedrock Runtime input types
 (`*ConverseInput`, `*ConverseStreamInput`, `*InvokeModelInput`,
-`*InvokeModelWithResponseStreamInput`) and forwards everything else
-untouched.
+`*InvokeModelWithResponseStreamInput`, `*StartAsyncInvokeInput`, and
+`*InvokeModelWithBidirectionalStreamInput`, which is logged as skipped) and
+forwards everything else untouched.
 
 Two registration cautions, from the source:
 
 * `InitializeStep.Add` no longer rejects duplicate IDs
-  (`step_initialize.go`, lines 128–131: "Add never returns an error. It used
+  (`step_initialize.go`, lines 131–133: "Add never returns an error. It used
   to for duplicate phases but this behavior has since been removed as part of
-  a performance optimization.") — attaching the hook both per-config **and**
-  per-client would scan twice. Attach it once.
+  a performance optimization.") — so the hook checks for its own ID before
+  it adds itself: attaching it both per-config **and** per-client is a no-op
+  the second time, and the first registration (the config's) scans each
+  call once.
 * The hook registers with `middleware.After` on the Initialize step, which
   places it after the SDK's own `validateOpConverse`-style input validators
   (`validators.go`, line 218: `stack.Initialize.Add(&validateOpConverse{},
   middleware.After)` — validators are registered before `APIOptions` run).
   Invalid input therefore fails with the SDK's genuine validation error
   before any scan is attempted.
+
+## (e) Streamed replies: the body is tapped before the SDK reads it
+
+For the two streaming operations the SDK builds the event-stream reader from
+the HTTP body inside its Deserialize step, and starts a goroutine that watches
+the reader at once (`bedrockruntime@v1.66.2/eventstream.go`, lines 323–337):
+
+```go
+	eventReader := newConverseStreamOutputReader(
+		smithyhttp.NewEventStreamReader(m.options.Protocol, schemas.ConverseStreamOutput, TypeRegistry, resp.Body),
+	)
+	...
+	output.eventStream = NewConverseStreamEventStream(func(stream *ConverseStreamEventStream) {
+
+		stream.Reader = eventReader
+	})
+
+	go output.eventStream.waitStreamClose()
+```
+
+`ConverseStreamEventStream.Reader` is exported, and `Events()` returns
+`es.Reader.Events()` (api_op_ConverseStream.go lines 350 and 374–375), but the
+`waitStreamClose` goroutine reads `es.Reader` as soon as it starts
+(api_op_ConverseStream.go lines 409–415: `if v, ok := es.Reader.(errorSet); ok`).
+Swapping `Reader` after the operation returns would race with that goroutine,
+so the hook does not touch the reader.
+
+Instead it registers a second, **innermost Deserialize middleware**
+(`stack.Deserialize.Add(tap, middleware.After)`). On the way back up the
+stack it runs before `"OperationEventStreamDeserializer"`
+(eventstream.go line 291, inserted before `"OperationDeserializer"` at
+api_op_ConverseStream.go line 301) and wraps `resp.Body` — only for a call
+the Initialize middleware marked, and only for a 2xx response. The mark is a
+smithy stack value (`middleware.WithStackValue`), not a plain context value:
+an operation the SDK starts inside this one (a credential refresh through
+another client, say) begins with `ctx = middleware.ClearStackValues(ctx)`
+(`bedrockruntime@v1.66.2/api_client.go` line 268), so the tap never takes
+another operation's body. The SDK's reader then reads every event-stream message through the
+tap. The tap passes each message on as it arrives (or holds it, with
+`StreamHold`), rebuilds the reply from the messages, and scans it at the end
+of the body. A block makes the reader's next read fail with the
+`*BlockedError`; the SDK's codec wraps it with `%w` ("decode event: %w",
+`smithy-go@v1.31.2/internal/eventstream/codec.go` line 78), so the stream's
+`Err` returns an error that `errors.As` resolves to `*BlockedError`. In the
+default `StreamObserve` mode the completion messages (`messageStop` and
+`metadata`, or the last chunk of a response stream) are what is held back, so
+the reader sees every content event, then the block, and never a completed
+stream.
+
+## (f) Converse replies are walked in their wire shape
+
+The schema-based deserializer does not keep a union member it does not know.
+Served a Converse reply whose content list held `{"citationsContent": {...}}`
+followed by an unknown member `{"newBlock": {...}}`, the SDK returned two
+`*types.ContentBlockMemberCitationsContent` values sharing the same pointers
+(the unknown block replaced by a repeat of the block before it), and an
+unknown `CitationLocation` member came back as `nil` — measured with this
+module's test stubs against bedrockruntime v1.66.2. A walker over the typed
+output would therefore never see content a newer API adds. For `Converse` the
+same innermost Deserialize middleware reads the reply body (handing the SDK
+the same bytes), and the response leg walks that wire JSON; the typed output
+is used only to write masked text back, after checking that the block at the
+same index holds the text that was scanned.
+
+## (g) Documents are read through their own JSON
+
+A document the application builds with `document.NewLazyDocument` cannot be
+unmarshaled into an empty interface: `UnmarshalSmithyDocument(&v)` returned
+`unsupported json type, *interface {}` (bedrockruntime v1.66.2,
+`internal/document/document.go`: `documentMarshaler.UnmarshalSmithyDocument`
+decodes into the caller's value, then hands that value to
+`NewDocumentUnmarshaler(v).UnmarshalSmithyDocument(&jv)`, which rejects the
+pointer). Both kinds of document marshal, so the hook reads a document's
+`MarshalSmithyDocument()` JSON with `encoding/json` (numbers kept as their
+literal) before writing it as decoded text.

@@ -1,0 +1,57 @@
+{
+ "http_status": 200,
+ "request_content": {
+  "prompt": "Charge my card 4111 1111 1111 1111 for the order."
+ },
+ "answer": {
+  "action": "block",
+  "category": "malicious",
+  "error": false,
+  "errors": [],
+  "masked": true,
+  "profile_id": "00000000-0000-0000-0000-000000000001",
+  "profile_name": "example-profile",
+  "prompt_detected": {
+   "agent": false,
+   "dlp": true,
+   "injection": false,
+   "malicious_code": false,
+   "toxic_content": false,
+   "url_cats": false
+  },
+  "prompt_detection_details": {
+   "prompt_injection_details": {
+    "pi_categories": []
+   },
+   "toxic_content_details": {
+    "toxic_categories": []
+   }
+  },
+  "prompt_masked_data": {
+   "data": "Charge my card XXXXXXXXXXXXXXXXXXX for the order.",
+   "pattern_detections": [
+    {
+     "dlp_profiles": [
+      "Sensitive Content"
+     ],
+     "locations": [
+      [
+       15,
+       33
+      ]
+     ],
+     "pattern": "Credit Card Number"
+    }
+   ]
+  },
+  "report_id": "R20000000-0000-4000-8000-000000000004",
+  "response_detected": {},
+  "scan_id": "20000000-0000-4000-8000-000000000004",
+  "session_id": "pan_30000000-0000-4000-8000-000000000004",
+  "source": "AI-Runtime-API",
+  "timeout": false,
+  "tool_detected": {},
+  "tr_id": "example-transaction",
+  "transaction_id": "pan_40000000-0000-4000-8000-000000000004"
+ }
+}

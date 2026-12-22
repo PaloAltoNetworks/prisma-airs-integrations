@@ -5,7 +5,9 @@ installed source of `@aws-sdk/client-bedrock-runtime@3.1113.0` and its bundled
 `@smithy/core` (the middleware machinery formerly published as
 `@smithy/middleware-stack`, `@smithy/middleware-serde`, and
 `@smithy/middleware-http-signing` now ships as `@smithy/core` submodules).
-Paths are relative to `node_modules/`.
+Paths are relative to `node_modules/`. The resolved order in (a) was checked
+again on `@aws-sdk/client-bedrock-runtime@3.1193.0` (`@smithy/core` 3.43.2),
+and the package's offline tests run every request through that real stack.
 
 ## (a) Step order, and where SigV4 signing runs
 
@@ -126,7 +128,7 @@ middleware at `serialize`/`high` that throws, on a client whose
 `requestHandler.handle` sets a flag:
 
 ```
-HOOK SEES INPUT: {"modelId":"us.amazon.nova-lite-v1:0","op":"ConverseCommand"}
+HOOK SEES INPUT: {"modelId":"<model id>","op":"ConverseCommand"}
 ABORT OUTCOME: BLOCKED-BY-TEST | requestHandler invoked: false
 ```
 
@@ -251,7 +253,21 @@ return stack.resolve((request) => requestHandler.handle(request.request, request
 
 The execution context passed to each middleware carries `commandName`
 (e.g. `"ConverseCommand"`) and `clientName`, which is how the hook scopes itself
-to the four model-invocation operations and passes everything else through.
+to the model-invocation operations (`Converse`, `ConverseStream`, `InvokeModel`,
+`InvokeModelWithResponseStream`, `StartAsyncInvoke`), logs
+`InvokeModelWithBidirectionalStream` as skipped, and passes everything else through.
+
+## Streamed replies
+
+For the two streaming operations, `output.stream` (ConverseStream) and
+`output.body` (InvokeModelWithResponseStream) are async iterables still on the
+wire when `next(args)` resolves. The hook replaces that member with its own
+async generator, which reads the SDK's iterable, assembles the reply, and
+scans it when the SDK's iterable ends: in "observe" mode it passes each event
+on as soon as the next one arrives, and holds back the events from the one
+that reports completion onward; in "hold" mode it holds every event until the
+verdict. An exception event the SDK raises inside the stream propagates
+unchanged.
 
 ## The resolved-handler cache
 
