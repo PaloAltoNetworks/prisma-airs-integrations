@@ -42,7 +42,7 @@ def test_request_scans_the_full_payload_as_prompt():
     fake = FakeScan()
     d = python_policy_decision(ev(data={"messages": [{"role": "user", "content": "hi"}, {"role": "assistant",
                                                                                   "content": CARD}]}), S, CFG, fake)
-    assert d == {"result": "DENY", "reason": "Blocked by Prisma AIRS: dlp. Report R-test-1."}
+    assert d == {"result": "DENY", "reason": "Blocked by Prisma AIRS: dlp. Scan ID scan-R-test-1."}
     assert list(fake.requests[0]["contents"][0]) == ["prompt"]
     assert fake.requests[0]["metadata"]["app_user"] == "tester-app-id"
 
