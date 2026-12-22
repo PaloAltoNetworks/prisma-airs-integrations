@@ -1,0 +1,25 @@
+description: "Prisma AIRS: checks tool definitions, tool arguments and results, prompts and resources with Prisma AIRS; allows, masks or refuses."
+author: "Prisma AIRS for IBM ContextForge"
+version: "1.0.0"
+tags: ["security", "prisma-airs", "dlp", "prompt-injection", "tool-poisoning"]
+available_hooks:
+  - "tool_pre_invoke"
+  - "tool_post_invoke"
+  - "prompt_pre_fetch"
+  - "prompt_post_fetch"
+  - "resource_pre_fetch"
+  - "resource_post_fetch"
+default_config:
+  currentProfile: ""
+  toolProfile: ""
+  enforcementMode: "enforce"
+  failOpen: false
+  onScanError: "block"
+  maxScanChars: 100000
+  truncationFailClosed: true
+  applyDlpMasking: false
+  checkToolDefinitions: true
+  appName: "Gateway"
+  agentId: ""
+  agentVersion: ""
+  prismaAirsEndpoint: "service.api.aisecurity.paloaltonetworks.com"

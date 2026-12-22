@@ -1,0 +1,69 @@
+# An API in front of Amazon Bedrock (Converse, ConverseStream, InvokeModel and its stream, and Bedrock's Anthropic and
+# OpenAI-compatible paths), with Prisma AIRS before and after the invoke. Clients keep their own Bedrock API key
+# (Authorization: Bearer ...), which the invoke passes on. Base path / so that $(request.path) is Bedrock's own path.
+# The key for Prisma AIRS: the catalog property prisma-airs-api-key (whoever can see the catalog's properties can read
+# it). The invoke keeps the reply in the message (no output variable), where the response step reads it. The invoke's TLS
+# client profile must trust Amazon's CA (Amazon Root CA 1) and check the host name.
+openapi: 3.0.0
+info:
+  title: Amazon Bedrock with Prisma AIRS
+  x-ibm-name: bedrock-prisma-airs
+  version: 1.0.0
+servers:
+  - url: /
+paths:
+  /model/{modelId}/converse:
+    post: {responses: {'200': {description: OK}}}
+    parameters: [{name: modelId, in: path, required: true, schema: {type: string}}]
+  /model/{modelId}/converse-stream:
+    post: {responses: {'200': {description: OK}}}
+    parameters: [{name: modelId, in: path, required: true, schema: {type: string}}]
+  /model/{modelId}/invoke:
+    post: {responses: {'200': {description: OK}}}
+    parameters: [{name: modelId, in: path, required: true, schema: {type: string}}]
+  /model/{modelId}/invoke-with-response-stream:
+    post: {responses: {'200': {description: OK}}}
+    parameters: [{name: modelId, in: path, required: true, schema: {type: string}}]
+  /anthropic/v1/messages:
+    post: {responses: {'200': {description: OK}}}
+  /openai/v1/chat/completions:
+    post: {responses: {'200': {description: OK}}}
+x-ibm-configuration:
+  type: rest
+  phase: realized
+  enforced: true
+  testable: true
+  gateway: datapower-api-gateway
+  properties:
+    target-url:
+      value: https://bedrock-runtime.us-east-1.amazonaws.com
+      description: Bedrock's runtime endpoint in your region
+  assembly:
+    execute:
+      - prisma-airs:
+          version: 1.0.0
+          title: Prisma AIRS (request)
+          leg: request
+          apiKey: $(prisma-airs-api-key)
+      - invoke:
+          version: 2.0.0
+          title: Amazon Bedrock
+          target-url: $(target-url)$(request.path)$(request.search)
+          timeout: 90
+      - prisma-airs:
+          version: 1.0.0
+          title: Prisma AIRS (response)
+          leg: response
+          apiKey: $(prisma-airs-api-key)
+    catch:
+      # Any handler gives the client the answer the policy wrote (measured with an empty one); this one marks it.
+      - errors:
+          - PrismaAIRSBlock
+        execute:
+          - set-variable:
+              version: 2.0.0
+              title: blocked by Prisma AIRS
+              actions:
+                - set: prisma_airs_blocked
+                  value: 'true'
+                  type: string

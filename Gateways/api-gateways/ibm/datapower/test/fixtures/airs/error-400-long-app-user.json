@@ -1,0 +1,16 @@
+{
+ "what": "an app_user of 99 ASCII letters and one e-acute (101 UTF-8 bytes)",
+ "recorded_utc": "2026-12-11T11:42:20Z",
+ "status": 400,
+ "ms": 355,
+ "request_contents_shape": [
+  [
+   "prompt"
+  ]
+ ],
+ "body": {
+  "error": {
+   "message": "\"app user name too long\"\n"
+  }
+ }
+}
