@@ -15,7 +15,7 @@ It reads five APIs, streamed and not, tool calls included:
 
 It fails closed by default: content that Prisma AIRS can't scan, or that v3 can't inspect, is refused, not passed. The few things it passes unscanned, such as an LLM reply outside 2xx and a request with no body, are each logged ([What v3 doesn't read, refuses or passes](#what-v3-doesnt-read-refuses-or-passes)).
 
-This is v3, phases 1 to 3: phase 2 reads MCP completely, batches included, and phase 3 adds the [operations settings](#operations) and [flow hooks](#flow-hooks). v3.1 can also authenticate to Prisma AIRS with an [OAuth 2.0 token](#oauth-20-tokens) instead of the API key. v3.2 fixes what a review of v3.1 found, from example proxies that anyone could call to field limits Prisma AIRS counts in bytes ([New in v3.2](#new-in-v32)). Each version's changes are in the folder's [CHANGELOG.md](../CHANGELOG.md); only the newest version gets changes. It keeps V2's SharedFlow name and FlowCallout parameters, so existing proxies keep calling it, but its defaults are stricter and some answers change. Read [MIGRATION.md](MIGRATION.md) before you upgrade. V2 stays in [`../sharedflow/`](../sharedflow/).
+This is v3, phases 1 to 3: phase 2 reads MCP completely, batches included, and phase 3 adds the [operations settings](#operations) and [flow hooks](#flow-hooks). v3.1 can also authenticate to Prisma AIRS with an [OAuth 2.0 token](#oauth-20-tokens) instead of the API key. v3.2 fixes what a review of v3.1 found, from example proxies that anyone could call to field limits Prisma AIRS counts in bytes ([New in v3.2](#new-in-v32)). v3.2.1 reads JSON's escapes before a scan ([Escapes](#escapes)). Each version's changes are in the folder's [CHANGELOG.md](../CHANGELOG.md); only the newest version gets changes. It keeps V2's SharedFlow name and FlowCallout parameters, so existing proxies keep calling it, but its defaults are stricter and some answers change. Read [MIGRATION.md](MIGRATION.md) before you upgrade. V2 stays in [`../sharedflow/`](../sharedflow/).
 
 ---
 
@@ -499,7 +499,7 @@ On the reply leg, v3 reads:
 
 - every choice or candidate, not only the last;
 - the tool calls it makes, with their arguments;
-- refusals, reasoning text and summaries, and audio transcripts;
+- refusals, reasoning text and summaries, and audio transcripts; for Chat Completions also `reasoning_details` and `thinking_blocks`, as OpenRouter and LiteLLM send them (v3.2.1);
 - the sources it cites: Anthropic citations, Chat Completions and Responses API annotations, Azure OpenAI's On Your Data `context`, and Gemini's grounding, citation and URL-context metadata;
 - Anthropic server tool results and Gemini code-execution results;
 - Responses API output items: a programmatic tool call's `program_output`, and an image generation call's revised prompt (its image is left out as bytes, an SVG read as text).
@@ -517,7 +517,7 @@ Every JSON-RPC message is MCP, whatever its method.
 | Message | Request leg | Reply leg |
 |---|---|---|
 | `tools/call` | A tool event: the arguments, scanned with `toolProfile` | A tool event: the arguments and the result, its text, `structuredContent`, resources and error results included, and a text block's other members (`_meta`, `annotations`). What the answer carries besides its result (an error, params) is a second scan, as text |
-| `tools/list` | Params not scanned | A tool event whose output is the tool list as a bare array, scanned with `toolProfile`: poisoned tool descriptions are caught here. Other members of the result, but `nextCursor` and `_meta`, are a second scan, as text |
+| `tools/list` | Params not scanned | A tool event whose output is the tool list as a bare array, scanned with `toolProfile`: poisoned tool descriptions are caught here. Other members of the result, but `nextCursor` and `_meta`, are a second scan, as text, and so is JSON shown inside a description, its [escapes](#escapes) read (v3.2.1) |
 | `initialize`, `resources/list`, `resources/templates/list`, `prompts/list`, `roots/list` | Params not scanned | The answer, as text |
 | `ping`, `initialized`, `logging/setLevel`, `notifications/*` | Params not scanned | The answer, as text. A ping's empty result has nothing to scan |
 | `resources/read`, `prompts/get`, `completion/complete`, and every other method | The params but `_meta`, as text | The answer, as text |
@@ -548,7 +548,11 @@ Bytes are judged by what they carry:
 - **Long base64 under a data key** (`data`, `file_data`, `b64_json`, `bytes`, `image_data`, `audio_data`, `blob`) is left out only when its bytes aren't UTF-8 and start with a known binary file signature, such as an image's, a PDF's or an archive's.
 - **A text media type** is judged on the whole subtype (v3.2): `text/*`; JSON, XML, YAML and CSV, alone (`application/json`), with an `x-` prefix (`application/x-csv`) or as a `+json`-style suffix; JSON Lines, JSON text sequences and XML DTDs; scripts, SQL, GraphQL, TOML, SVG and forms. Office files (`application/vnd.openxmlformats-officedocument...`) are zip archives, so their bytes are left out like any binary file's, although the name holds `xml`.
 - **An MCP icon's data URI** is left out; an icon given as a link is scanned.
-- **Every other string** is scanned as written, however binary it looks.
+- **Every other string** is scanned as written, however binary it looks, with its [escapes](#escapes) read.
+
+### Escapes
+
+v3.2.1: JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and `\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it. JSON that v3 never rewrites, such as a tool call's arguments, has them read in place; any other text goes as it was sent, followed by the places around its escapes once more, with these read. A terminal's colour codes are read too: in what follows a text, JSON included, they are taken out, so a number with such a code inside it is whole there.
 
 ---
 
@@ -562,7 +566,7 @@ Bytes are judged by what they carry:
 | Content the provider reads by reference: an OpenAI `file_id` or file search over a vector store, a Gemini `fileData.fileUri` or `cachedContent`, an Anthropic Files API `file_id` | Only the reference passes through the proxy; the provider fetches the content itself. Scan uploaded documents where they are uploaded |
 | Tool definitions on LLM requests (`tools`, Gemini `functionDeclarations`) | A poisoned tool description is caught where its MCP `tools/list` reply passes through v3 as JSON |
 | System and assistant text, by default | The one default that leaves text unscanned. `scanMessageRoles` adds it |
-| Anthropic's encrypted content (`redacted_thinking`, `encrypted_*` values) | Only Anthropic can read it |
+| Anthropic's encrypted content (`redacted_thinking`, `encrypted_*` values), and the signatures and encrypted parts in a Chat Completions message's `reasoning_details` and `thinking_blocks` | Only the provider can read them |
 | Log probabilities | Their tokens spell text v3 already reads. A reply that carries them is never masked |
 | The params of MCP control and catalogue methods | See the [MCP table](#mcp-messages) |
 
@@ -629,6 +633,7 @@ Prisma AIRS decides what is sensitive, and can return a masked copy of the scann
 v3 writes a masked copy back only where it can do so exactly: the copy must have the scanned text's length, with every separator in place, and each field gets its own stretch of it. Otherwise the content is blocked, because partial masking can leak. In particular, a mask becomes a block when:
 
 - the masked text touches text v3 reads but never rewrites: tool calls, decoded payloads, the JSON of images and files, citations and annotations, reasoning text, audio transcripts;
+- it shows only once a text's [escapes](#escapes) are read, so it has no place in the text as it was sent (v3.2.1);
 - the reply carries log probabilities, whose tokens would still spell the original;
 - the reply arrived as an event stream;
 - the traffic is MCP: arguments to mask are refused (`-32001`), and results to mask are withheld;
@@ -644,7 +649,7 @@ A reply whose stream v3 turned off arrives as JSON, so it can be masked, and is 
 
 v3.2: each field of a scan (the prompt, the reply) also stays within 2,097,152 UTF-8 bytes, Prisma AIRS's own limit, which it counts in bytes although its message says characters (measured 11 December 2026: 1,100,000 two-byte characters refused, two fields of 2,000,000 plain characters each accepted). Text over it counts as over the limit, as text over `maxScanChars` does, and a cut keeps whole characters.
 
-- **What counts:** on the request leg, every user turn and every tool result together, plus the roles you add; on the reply leg, the reply's text. The prompt that goes with a reply as context doesn't count; v3 sends at most its newest `maxScanChars` characters.
+- **What counts:** on the request leg, every user turn and every tool result together, plus the roles you add; on the reply leg, the reply's text. The prompt that goes with a reply as context doesn't count; v3 sends at most its newest `maxScanChars` characters. v3.2.1: a text counts as it was sent, without what reading its [escapes](#escapes) adds; the two together must still fit in the field's 2,097,152 bytes.
 - **Over the limit:** refused without a scan (`truncationFailClosed=true`). With `truncationFailClosed=false`, v3 scans the newest part of a request, or the first part of a reply, lets the rest through unscanned, logged, and never masks: where Prisma AIRS would mask, the content is blocked instead ([Masking](#masking)).
 - **MCP tool events:** a tool event whose arguments and result together pass the limit is scanned as text instead, under the same limit and with the text profile (`currentProfile`), not `toolProfile`.
 - **MCP text** over the limit keeps its first part on both legs, as MuleSoft does. On an MCP leg of several scans with `onScanError=allow`, a scan over the limit passes unscanned, logged, and the others still run. On the reply leg, a `tools/call` answer's tool event over the limit goes as the text of its result alone, where MuleSoft's text holds the arguments too.
@@ -685,8 +690,8 @@ The blocked smoke test below logs a line of this form:
 | `scan_id` | Prisma AIRS's scan ID. On an MCP leg of several scans, one of them: the refusing scan's, else the first that passed only by `failOpen` or `onScanError`, else the last |
 | `airs_status` | The HTTP status of the scan call, or `none` when there was no answer |
 | `transaction_id` | The id sent to Prisma AIRS |
-| `chars` | The characters scanned on this leg, in the scans that ran |
-| `scans` | How many scans ran on this leg: 1, or up to 8 on an MCP leg of several scans (a batch, a reply array, a `tools/list` answer with other members, an answer that carries more than its result). Empty when nothing was scanned |
+| `chars` | The characters scanned on this leg, in the scans that ran, as they were sent (v3.2.1: without what reading their escapes adds) |
+| `scans` | How many scans ran on this leg: 1, or up to 8 on an MCP leg of several scans (a batch, a reply array, a `tools/list` answer with other members or with JSON shown in a description, an answer that carries more than its result). Empty when nothing was scanned |
 | `retries` | How many scans got a second try (`scanRetries`) |
 | `cached` | How many scans the verdict cache answered (`verdictCacheTtlS`). A scan answered from the cache leaves no new record in Prisma AIRS: `scan_id` is the scan it was first answered by |
 | `masked` | `true` when v3 wrote a masked copy back |
@@ -819,7 +824,7 @@ The offline suite runs the SharedFlow's own XML and JavaScript in an emulator of
 node test/run.js --v3
 ```
 
-The last line reads `v3: <n> pass, 0 fail` (1016 cases in v3.2; `node test/run.js --v3 --auth=bearer` runs 976 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
+The last line reads `v3: <n> pass, 0 fail` (1141 cases in v3.2.1; `node test/run.js --v3 --auth=bearer` runs 1101 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
 
 ---
 
@@ -950,7 +955,7 @@ Every JavaScript step runs with a `timeLimit` and `continueOnError=true`. Ten of
 | `examples/airs-mcp-guard/apiproxy/` | The MCP example proxy |
 | `deploy.sh`, `example.env` | The deploy script and its settings file |
 | `test/` | The offline unit suite: [test/README.md](test/README.md) |
-| [MIGRATION.md](MIGRATION.md) | Moving from V2 or from v3.1, the findings A01 to A39, and what v3.2 changes |
+| [MIGRATION.md](MIGRATION.md) | Moving from V2 or from an earlier v3, the findings A01 to A39, and what v3.2 and v3.2.1 change |
 | [VERIFICATION.md](VERIFICATION.md) | Each claim and where it was measured, and the measurement ids (L1, K3 and so on) that these pages cite |
 
 ---

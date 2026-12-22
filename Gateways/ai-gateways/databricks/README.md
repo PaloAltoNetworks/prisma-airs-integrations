@@ -31,6 +31,7 @@ caller --> Unity AI Gateway --> model or MCP service
 ```
 
 - One scanning core, `src/airs_core.py` (standard library only), runs in all three deployment options. Only the wrapper differs: `src/python_policy/` (the function), `src/app_adapter/app.py` (the App), `src/aws_adapter/lambda_adapter.py` (the Lambda function and its token issuer).
+- JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and `\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it.
 - The policy answers ALLOW or DENY. Neither policy type can change a payload, so there is no masking.
 - It fails closed. AIRS errors, timeouts, content it can't read and oversized requests are all denied. Databricks also denies when the External policy doesn't answer within 5 seconds.
 
@@ -107,7 +108,7 @@ Keep the policy's own `on_error` option at DENY, the default. It is Databricks' 
   - `AIRS_URL`: another https scan endpoint; the US one by default.
   - `ALLOW_FAIL_OPEN`: with `on_error: allow` in the policy config and this set to `true`, a request passes unscanned when AIRS times out, can't be reached, or answers HTTP 5xx or 429 (its rate limit), even when only one chunk of a long request times out. A 4xx, a redirect, a flagged or malformed answer, and any local error always deny. Off (the default), all of these deny.
   - `ALLOW_UNSCANNED_PARTS`: `true` lets parts it can't read (images, audio, files) through, instead of denying the request.
-- **Size:** text is scanned in parallel chunks of 50,000 characters, up to about 398,000 characters per call. Anything larger is denied as too large to scan.
+- **Size:** text is scanned in parallel chunks of 50,000 characters, up to about 398,000 characters per call. Anything larger is denied as too large to scan. Both numbers count the text as it was sent, without what reading its escapes adds.
 - **AIRS rate limit:** AIRS limits each tenant's requests. When it answers 429, every call is denied (unless fail-open is on, above). Each chat call makes two scans or more, so size your AIRS quota to the traffic.
 
 ## What changes for callers
@@ -190,6 +191,8 @@ Keep the policy's own `on_error` option at DENY, the default. It is Databricks' 
 The offline tests run with `python3 -m pytest` in this folder (see "Files and tests"). The live tests below ran on Unity AI Gateway services in a Databricks trial (AWS):
 - the Python Policy in us-west-2;
 - the Databricks App Adapter and the AWS Adapter in us-east-2, with the AWS Adapter's API and Lambda function in AWS us-west-2.
+
+These rows were measured before the reading of JSON's escapes and the joining of every kind of streamed piece were added; what these add was checked with the offline tests and with direct scans (17 December 2026).
 
 | Test | Python Policy | Databricks App Adapter | AWS Adapter |
 |---|---|---|---|

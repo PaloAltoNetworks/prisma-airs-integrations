@@ -5,9 +5,11 @@
  * One entry in contents, always: Prisma AIRS judges only the last one (K3 and K4).
  * MCP (MuleSoft's rule): text that is not a tool event goes as a prompt on both legs, with no context, because MCP text
  * reaches a model as input (Prisma AIRS reads injection on the prompt side only); text over the limit keeps its first part.
- * Several scans (MCP only: a batch's members, a reply array's answers, a tools/list answer with more than its tools, an
- * answer that carries more than its result, and with type=both the request's scans before the reply's): one body per
- * scan, each with its own size check, into slots 1 to 8 (airs3.scanBody, scanBody2, ...).
+ * Escapes (v3.2.1): a scan gets a text as the model reads it, with JSON's escapes read (AIRS3.asRead); the size limit, its
+ * notes and the log's chars count the text as it was sent.
+ * Several scans (MCP only: a batch's members, a reply array's answers, a tools/list answer with more than its tools or with
+ * JSON shown in them, an answer that carries more than its result, and with type=both the request's scans before the
+ * reply's): one body per scan, each with its own size check, into slots 1 to 8 (airs3.scanBody, scanBody2, ...).
  */
 (function () {
     var leg = AIRS3.get('leg'), phase = AIRS3.get('phase'), format = AIRS3.get('format');
@@ -42,18 +44,36 @@
         if (seg.role === 'assistant') { return roles.indexOf('assistant') >= 0; }
         return false;                                           // tool definitions on an LLM request: not read (README)
     }
-    // Join segments with "\n" and record where each one sits, for exact masking (airs3-mask.js).
+    // Join segments with "\n", as they were sent.
     function assemble(segs, part, all) {
-        var text = [], map = [], pos = 0;
+        var text = [], pieces = [];
         for (var i = 0; i < segs.length; i++) {
             var s = segs[i];
             if (!all && !wanted(s)) { continue; }
             if (typeof s.text !== 'string' || s.text === '') { continue; }
-            map.push({ at: s.at, start: pos, len: s.text.length, maskable: s.maskable !== false, part: part, orig: s.maskable === false ? s.text : undefined });
-            text.push(s.text);
-            pos += s.text.length + 1;
+            pieces.push(s);
+            if (!s.added) { text.push(s.text); }                // added: what reading escapes adds, no part of what was sent
         }
-        return { text: text.join('\n'), map: map };
+        return { text: text.join('\n'), pieces: pieces, part: part };
+    }
+    // The same text as the scan gets it, a.scan, and in a.map where each piece of it sits, for exact masking (airs3-mask.js).
+    // What reading a piece's escapes adds is a piece of its own right after it, whose `from` is the number of that piece.
+    function read(a) {
+        var text = [], map = [], pos = 0, same = true;
+        function add(t, s, from) {
+            var own = from === undefined, mask = own && s.maskable !== false;
+            map.push({ at: own ? s.at : null, start: pos, len: t.length, maskable: mask, part: a.part, orig: mask ? undefined : t, from: from });
+            text.push(t);
+            pos += t.length + 1;
+        }
+        for (var i = 0; i < a.pieces.length; i++) {
+            var p = a.pieces[i], r = p.added ? { text: p.text, more: null } : AIRS3.asRead(p.text, p.maskable === false, p.head);
+            if (p.added || r.text !== p.text || r.more !== null) { same = false; }
+            add(r.text, p);
+            if (r.more !== null) { add(r.more, p, map.length - 1); }
+        }
+        a.map = map; a.scan = same ? a.text : text.join('\n');
+        return a.scan;
     }
 
     // The body of one scan: the entry, the profile (tool events may use their own) and the metadata.
@@ -75,15 +95,30 @@
     }
 
     // The size limit (v3.2): maxScanChars characters, and at most 2,097,152 UTF-8 bytes in any one field, Prisma AIRS's
-    // own limit (measured 11 Dec 2026: 1,100,000 two-byte characters are refused with HTTP 400).
-    function overLimit(text, max) { return text.length > max || AIRS3.overBytes(text, AIRS3.MAX_FIELD_BYTES); }
-    function teOver(t, max) {
-        var a = String(t.input || ''), b = String(t.output || '');
-        return a.length + b.length > max || AIRS3.overBytes(a, AIRS3.MAX_FIELD_BYTES) || AIRS3.overBytes(b, AIRS3.MAX_FIELD_BYTES);
+    // own limit (measured 11 Dec 2026: 1,100,000 two-byte characters are refused with HTTP 400). v3.2.1: the characters are
+    // those of the text as it was sent; the bytes are the scan's, with what reading the escapes adds.
+    function overLimit(a, max) { return a.text.length > max || AIRS3.overBytes(read(a), AIRS3.MAX_FIELD_BYTES); }
+    // A tool event as the scan gets it, or null when it is over the limit. a: its segments, the parts of its output when it has
+    // one. A tool list stays the bare JSON array Prisma AIRS wants: its escapes are read in place, and what those inside its texts
+    // add is in the answer's second scan (airs3-fmt-mcp.js).
+    function eventOf(te, a, max) {
+        if (a.pieces.length) { a.text = String(te.output === undefined ? te.input : te.output); }   // as it was sent, blank parts included
+        if (String(te.input || '').length + String(te.output || '').length > max) { return null; }
+        var list = te.metadata.method === 'tools/list', out = { metadata: te.metadata };
+        function whole(t) { var r = AIRS3.asRead(String(t), true); return list || r.more === null ? r.text : r.text + '\n' + r.more; }
+        out.input = whole(te.input);
+        if (te.output !== undefined) { out.output = list ? whole(te.output) : (a.pieces.length ? read(a) : te.output); }
+        return AIRS3.overBytes(out.input, AIRS3.MAX_FIELD_BYTES) || AIRS3.overBytes(out.output || '', AIRS3.MAX_FIELD_BYTES) ? null : out;
     }
-    function cut(text, max, newest) {
-        var t = text.length > max ? (newest ? text.slice(text.length - max) : text.slice(0, max)) : text;
-        return AIRS3.cutBytes(t, AIRS3.MAX_FIELD_BYTES, newest);
+    // Keeps the first (or newest) part within the limit, and reads it. Where what its escapes add doesn't fit in the field
+    // with it, less is kept, so all that is kept is read. One piece, never masked.
+    function cut(a, max, newest) {
+        function keep(n) { if (a.text.length > n) { a.text = newest ? a.text.slice(a.text.length - n) : a.text.slice(0, n); } }
+        keep(max);
+        a.text = AIRS3.cutBytes(a.text, AIRS3.MAX_FIELD_BYTES, newest);
+        a.pieces = [{ text: a.text, maskable: false }];
+        while (AIRS3.overBytes(read(a), AIRS3.MAX_FIELD_BYTES)) { keep(Math.floor(a.text.length * 3 / 4)); a.pieces[0].text = a.text; }
+        a.map = [];
     }
 
     // A tool event's identity, for type=both: the tool and its input.
@@ -106,10 +141,9 @@
         var byOse = AIRS3.get('onScanError') === 'allow', allow = byOse || AIRS3.get('mode') === 'monitor';
         var tag = byOse ? 'gap allowed: ' : 'monitor mode, gap not enforced: ';
         for (var i = 0; i < list.length; i++) {
-            var te = list[i].toolEvent || null;
-            var text = assemble(list[i].segments || [], 'prompt', true).text;
-            if (te && teOver(te, max)) { te = null; }
-            if (!te && overLimit(text, max)) {
+            var te = list[i].toolEvent || null, a = assemble(list[i].segments || [], 'prompt', true);
+            var ev = te ? eventOf(te, a, max) : null;
+            if (!ev && overLimit(a, max)) {
                 if (AIRS3.get('truncFailClosed') !== 'false') {
                     var big = 'This ' + where + ' is larger than Prisma AIRS is set to inspect, so it was ' + after;
                     if (!allow) { return gap(big); }
@@ -118,16 +152,16 @@
                     continue;
                 }
                 // MCP text keeps its first part; an LLM body dressed as JSON-RPC (read whole) keeps its newest, as LLM text does
-                text = cut(text, max, !!list[i].newest);
+                cut(a, max, !!list[i].newest);
                 // The characters kept, for the note: a byte cut can keep fewer than maxScanChars (v3.2).
                 var ck = list[i].newest ? 'newest' : 'first';
                 cuts[ck] = cuts[ck] || [];
-                if (cuts[ck].indexOf(text.length) < 0) { cuts[ck].push(text.length); }
+                if (cuts[ck].indexOf(a.text.length) < 0) { cuts[ck].push(a.text.length); }
                 if (AIRS3.get('readGap') === '') { AIRS3.set('readGap', 'cut'); }       // part of the leg passed unscanned
             }
-            if (!te && text === '') { continue; }
-            bodies.push(scanBody(te ? { tool_event: te } : { prompt: text }, !!te));
-            sizes.push(te ? String(te.input || '').length + String(te.output || '').length : text.length);
+            if (!ev && a.scan === '') { continue; }
+            bodies.push(scanBody(ev ? { tool_event: ev } : { prompt: a.scan }, !!ev));
+            sizes.push(ev ? String(te.input || '').length + String(te.output || '').length : a.text.length);
         }
         if (leg === 'request') { AIRS3.set('promptContext', ''); }
         if (bodies.length > AIRS3.SLOTS) {
@@ -160,7 +194,7 @@
         return finish();
     }
 
-    var res, prompt = { text: '', map: [] }, response = { text: '', map: [] }, toolEvent = null, fixed = false;
+    var res, prompt = assemble([], 'prompt', true), response = assemble([], 'response', true), toolEvent = null, fixed = false;
     if (leg === 'request') {
         res = mod.request(reqBody, cx);
         if (res.unreadable) { return gap('Prisma AIRS could not inspect this request (' + res.unreadable + '), so it was not forwarded.'); }
@@ -186,7 +220,7 @@
             var replyScans = scansOf(res), judged = {}, list = [], lim = parseInt(AIRS3.get('maxScanChars'), 10), pre = [];
             for (var r1 = 0; r1 < replyScans.length; r1++) {
                 var rt = replyScans[r1].toolEvent;
-                if (rt && !teOver(rt, lim)) { judged[teKey(rt)] = true; }
+                if (rt && eventOf(rt, assemble(replyScans[r1].segments || [], 'response', true), lim) !== null) { judged[teKey(rt)] = true; }
             }
             var reqScans = scansOf(rqm);
             for (var r2 = 0; r2 < reqScans.length; r2++) {
@@ -210,30 +244,29 @@
             var rq = mod.request(reqBody, cx);
             if (!rq.unreadable) { prompt = assemble(rq.segments || [], 'prompt', format === 'mcp'); }
         } else {
-            prompt = { text: AIRS3.get('promptContext'), map: [] };       // context only: never masked or cut back
+            // context only: never masked or cut back
+            prompt = assemble([{ text: AIRS3.get('promptContext'), maskable: false }], 'prompt', true);
         }
     }
 
-    var maxTE = parseInt(AIRS3.get('maxScanChars'), 10);
-    if (toolEvent && teOver(toolEvent, maxTE)) { toolEvent = null; }
-
-    // The size limit counts the whole text this leg scans.
     var max = parseInt(AIRS3.get('maxScanChars'), 10);
     var scanned = leg === 'request' ? prompt : response;
-    if (overLimit(scanned.text, max)) {
+    if (toolEvent) { toolEvent = eventOf(toolEvent, scanned, max); }
+
+    // The size limit counts the whole text this leg scans.
+    if (!toolEvent && overLimit(scanned, max)) {
         if (AIRS3.get('truncFailClosed') !== 'false') {
             return gap('This ' + (leg === 'request' ? 'request is' : 'response is') + ' larger than Prisma AIRS is set to inspect, so it was ' + (leg === 'request' ? 'not forwarded.' : 'withheld.'));
         }
         // A prompt keeps its newest part, and so does an LLM body dressed as JSON-RPC (read whole as MCP text); a reply,
         // and MCP text, their first part. Logged; nothing is masked.
         var newest = leg === 'request' && (format !== 'mcp' || !!res.newest);
-        scanned.text = cut(scanned.text, max, newest);
-        scanned.map = [];
+        cut(scanned, max, newest);
         AIRS3.set('readGap', 'cut');                                  // the rest passed unscanned: no run counts it as enforced
         AIRS3.set('logNote', 'scanned ' + (newest ? 'the newest ' : 'the first ') + scanned.text.length + ' characters');
         AIRS3.set('readNote', AIRS3.get('logNote'));                  // kept by the verdict
     }
-    if (overLimit(prompt.text, max)) { prompt.text = cut(prompt.text, max, true); }
+    if (leg === 'response' && overLimit(prompt, max)) { cut(prompt, max, true); }
 
     if (!toolEvent && scanned.text === '') {
         if (leg === 'request' && format !== 'mcp') { return gap('Prisma AIRS found nothing it could inspect in this request, so it was not forwarded.'); }
@@ -246,16 +279,17 @@
     if (toolEvent) {
         entry = { tool_event: toolEvent };
     } else if (leg === 'request' || format === 'mcp') {
-        entry = { prompt: scanned.text };                             // MCP reply text too: a prompt, with no context
+        entry = { prompt: scanned.scan };                             // MCP reply text too: a prompt, with no context
     } else {
-        entry = prompt.text ? { prompt: prompt.text, response: scanned.text } : { response: scanned.text };
+        entry = prompt.text ? { prompt: prompt.scan, response: scanned.scan } : { response: scanned.scan };
     }
-    if (leg === 'request') { AIRS3.set('promptContext', toolEvent ? '' : scanned.text); }
+    if (leg === 'request') { AIRS3.set('promptContext', toolEvent ? '' : scanned.text); }   // as it was sent; the reply leg reads it
 
     AIRS3.set('scanBody', scanBody(entry, !!toolEvent));
     AIRS3.set('scanCount', 1);
     AIRS3.set('scanChars', scanned.text.length);
     // fixed: the body repeats its text in a form v3 never rewrites (log probabilities), so it is never masked.
-    AIRS3.set('segments', JSON.stringify({ map: scanned.map, length: scanned.text.length, cut: scanned.map.length === 0, fixed: fixed }));
+    var map = toolEvent ? [] : scanned.map;                           // a tool event is MCP's: never rewritten
+    AIRS3.set('segments', JSON.stringify({ map: map, length: toolEvent ? 0 : scanned.scan.length, cut: map.length === 0, fixed: fixed }));
     finish();
 })();

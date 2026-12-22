@@ -2,7 +2,7 @@
 
 V2 is the `PANW-AIRS` SharedFlow in [`../sharedflow/`](../sharedflow/), added by pull request #57. v3 replaces it under the same name. V2 is frozen: its code gets no more changes, not even security fixes ([CHANGELOG.md](../CHANGELOG.md)). It keeps V2's FlowCallout parameters and setting names, so existing proxies keep calling it, but its defaults are stricter, some answers change, and streaming routes need the request leg in a new place.
 
-This note lists what stays, what changes and what to do, then what changes from v3 to v3.1 and from v3.1 to v3.2. Its last section defines the findings A01 to A39 that [README.md](README.md), [VERIFICATION.md](VERIFICATION.md) and the unit tests cite.
+This note lists what stays, what changes and what to do, then what changes from v3 to v3.1, from v3.1 to v3.2 and from v3.2 to v3.2.1. Its last section defines the findings A01 to A39 that [README.md](README.md), [VERIFICATION.md](VERIFICATION.md) and the unit tests cite.
 
 ---
 
@@ -222,6 +222,18 @@ The changes, by the review's finding (11 December 2026; the unit cases carry `V3
 | X5 | A misspelt name in `airs_hook`'s settings silently ignored | Logged as `settings_unknown` |
 | S1, S2 | The examples took no client key (P1). A key that Apigee's VerifyAPIKey checks shows in Apigee's Debug view, under several names | The examples' own copy has a `private.` name, which Debug leaves out (S1), and the README has a ready Debug mask for the names Apigee keeps the key and the app's secret under (S2) |
 | S3 | `deploy.sh` created the config map with its values readable in the Apigee console and through its API, the key and the token included | Created with **Mask values** on; a map that exists keeps its setting, and a full run of `deploy.sh` says when its values show |
+
+---
+
+## v3.2 to v3.2.1
+
+We recommend this update. It means deploying the SharedFlow again, with `deploy.sh` or your own pipeline, and nothing else: no setting, default or message changes, and the example proxies, the hook SharedFlows, the config map and `deploy.sh` stay as they are. What changes (the unit cases carry `V321-`):
+
+- **Scan text:** JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and `\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it ([README, Escapes](README.md#escapes)). A text with many escapes makes a longer scan, in our tests mostly up to twice as long. `maxScanChars`, the notes about a cut and the log's `chars` count the text as it was sent. With `maxScanChars` far above its default, a text that no longer fits in the 2,097,152 bytes of a field with what its escapes add counts as over the limit. A terminal's colour codes are read too, also inside a number. On MCP, a `tools/list` answer that shows JSON inside a tool's description takes a second scan, as text, for that JSON.
+- **Masking:** a mask that shows only once a text's escapes are read has no place in the text as it was sent, so the content is blocked. A text with nothing masked in it is left as it was.
+- **Chat Completions, reasoning:** `reasoning_details` and `thinking_blocks`, which OpenRouter and LiteLLM add to a message, and a `reasoning` or `reasoning_content` that isn't a string are scanned in a reply, and an assistant turn's reasoning in a request when `scanMessageRoles` adds `assistant`. They are never masked, and one reasoning that comes under several of these names is scanned and counted once. A client that asked for a stream now gets the two lists back with the rest of the message.
+- **Streams:** in a reply put back together from a stream's pieces, such as Gemini's `streamGenerateContent` without `alt=sse`, a thought, the answer, a refusal, a tool call, a tool result, metadata and a citation are each scanned as a text of their own, so none runs into the next. The pieces of one text still go on without a break; a piece that is white space alone is now kept.
+- **Time:** a data URI with a long run of base64 padding, and a header, path or `stream` value with a long run of spaces or slashes, are read in time that grows in step with their length.
 
 ---
 

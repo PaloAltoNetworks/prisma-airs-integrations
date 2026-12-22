@@ -3,9 +3,12 @@
 pub mod request;
 pub mod response;
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde_json::{Map, Value};
+
+use crate::escapes;
 
 /// Where the scanned text came from, for writing masked text back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +17,8 @@ pub enum Slot {
     Single(String),
     /// Several whole string fields contributed, in this order, joined with a blank line, and nothing was cut.
     Fields(Vec<Field>),
+    /// The same, with texts among them that are never rewritten.
+    Among(Vec<Stretch>),
     /// Text was synthesized or truncated: masked text cannot be written back.
     Multi,
 }
@@ -25,6 +30,15 @@ pub struct Field {
     pub chars: usize,
 }
 
+/// One stretch of the scanned text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stretch {
+    /// A string field: its JSON pointer and its length in characters, or `None` for the only text of a scan.
+    Field(String, Option<usize>),
+    /// A text, as it was sent, that is never rewritten: what a model thought, or what it said aloud.
+    Fixed(String),
+}
+
 impl Slot {
     /// Whether masked text can be written back to the body.
     pub fn maskable(&self) -> bool {
@@ -34,48 +48,77 @@ impl Slot {
 
 /// The body with `masked` written back into the fields the scanned text came from; `None` when it cannot be done
 /// exactly, so the caller blocks rather than forward the original. Several fields need masked text of the same
-/// length as the scanned text, with every separator still in place: then each field gets its own stretch of it.
+/// length as the scanned text, with every separator still in place: then each field gets its own stretch of it. So does
+/// a field followed by what reading its escapes added: that part is never written back, and may hold a mask only where
+/// the field holds it too. A text that is never rewritten has to come back as it was scanned.
 pub fn write_back(body: &[u8], slot: &Slot, masked: &str) -> Option<Vec<u8>> {
-    let writes: Vec<(&str, String)> = match slot {
+    let stretches: Cow<[Stretch]> = match slot {
         Slot::Multi => return None,
-        Slot::Single(pointer) => vec![(pointer.as_str(), masked.to_string())],
-        Slot::Fields(fields) => {
-            let chars: Vec<char> = masked.chars().collect();
-            let expected = fields.iter().map(|f| f.chars).sum::<usize>() + SEPARATOR.chars().count() * (fields.len().saturating_sub(1));
-            if fields.is_empty() || chars.len() != expected {
+        Slot::Single(pointer) => vec![Stretch::Field(pointer.clone(), None)].into(),
+        Slot::Fields(fields) if fields.is_empty() => return None,
+        Slot::Fields(fields) => fields.iter().map(|f| Stretch::Field(f.pointer.clone(), Some(f.chars))).collect(),
+        Slot::Among(stretches) => stretches.into(),
+    };
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    let mut rest = masked;
+    for (i, stretch) in stretches.iter().enumerate() {
+        if i > 0 {
+            rest = rest.strip_prefix(SEPARATOR)?;
+        }
+        let (pointer, chars) = match stretch {
+            Stretch::Field(pointer, chars) => (pointer, chars),
+            Stretch::Fixed(text) => {
+                let mut scanned = String::new();
+                Piece::beside(text.as_str()).read_into(&mut scanned, true);
+                rest = rest.strip_prefix(scanned.as_str())?;
+                continue;
+            }
+        };
+        let Value::String(field) = value.pointer_mut(pointer)? else { return None };
+        let added = escapes::again(field);
+        let text = match (chars, &added) {
+            // The only text, with nothing added to it: all of the masked copy, whatever its length.
+            (None, None) => std::mem::take(&mut rest),
+            (chars, _) => take(&mut rest, chars.unwrap_or_else(|| field.chars().count()))?,
+        };
+        if let Some(added) = added {
+            rest = rest.strip_prefix(ADDED)?;
+            if !masked_alike(take(&mut rest, added.chars().count())?, &added, field, text) {
                 return None;
             }
-            let mut at = 0;
-            let mut writes = Vec::with_capacity(fields.len());
-            for (i, field) in fields.iter().enumerate() {
-                if i > 0 {
-                    let sep: String = chars[at..at + SEPARATOR.chars().count()].iter().collect();
-                    if sep != SEPARATOR {
-                        return None;
-                    }
-                    at += SEPARATOR.chars().count();
-                }
-                writes.push((field.pointer.as_str(), chars[at..at + field.chars].iter().collect()));
-                at += field.chars;
-            }
-            writes
         }
-    };
-    let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    for (pointer, text) in writes {
-        let target = value.pointer_mut(pointer)?;
-        if !target.is_string() {
-            return None;
-        }
-        *target = serde_json::Value::String(text);
+        *field = text.to_string();
     }
-    serde_json::to_vec(&value).ok()
+    rest.is_empty().then(|| serde_json::to_vec(&value).ok())?
+}
+
+/// The first `chars` characters of `rest`, taken off it; `None` when it has fewer.
+fn take<'a>(rest: &mut &'a str, chars: usize) -> Option<&'a str> {
+    let end = rest.char_indices().map(|(at, _)| at).chain([rest.len()]).nth(chars)?;
+    let (taken, left) = rest.split_at(end);
+    *rest = left;
+    Some(taken)
+}
+
+/// Whether `copy`, the masked copy of what reading a field's escapes added (`added`), is masked only where `text`, the
+/// masked copy of the field, is masked too. A mask that only the added text holds has no place in the field: the field,
+/// written back, would still say what that mask covers.
+fn masked_alike(copy: &str, added: &str, field: &str, text: &str) -> bool {
+    if copy == added {
+        return true;
+    }
+    let masked = escapes::masked(field, text);
+    copy.chars().zip(added.char_indices()).all(|(c, (at, sent))| c == sent || masked.get(at) == Some(&true))
 }
 
 /// What joins the pieces of scanned text.
 const SEPARATOR: &str = "\n\n";
+/// What stands between a piece and what reading its escapes adds.
+const ADDED: &str = "\n";
+/// The most bytes of text Prisma AIRS takes in one scan.
+const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// The text to scan.
+/// The text to scan, the escapes in it read (see `escapes`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extracted {
     pub text: String,
@@ -103,11 +146,48 @@ impl fmt::Display for ExtractError {
 
 impl std::error::Error for ExtractError {}
 
-/// One piece of text, and the JSON pointer of the string field it is exactly equal to, if any.
+/// One piece of text as it was sent, and the JSON pointer of the string field it is exactly equal to, if any.
 #[derive(Debug, Clone)]
 pub(crate) struct Piece {
-    pub text: String,
-    pub pointer: Option<String>,
+    text: String,
+    pointer: Option<String>,
+    /// How many bytes at the start of the text are a label written here, before what was sent.
+    label: usize,
+    /// The text is never rewritten, and keeps no masked text out of the fields beside it.
+    beside: bool,
+}
+
+impl Piece {
+    pub fn new(text: impl Into<String>, pointer: Option<String>) -> Self {
+        Piece { text: text.into(), pointer, label: 0, beside: false }
+    }
+
+    /// What a model thought, or said aloud, beside its answer.
+    pub fn beside(text: impl Into<String>) -> Self {
+        Piece { beside: true, ..Piece::new(text, None) }
+    }
+
+    /// A tool call: `tool <name>: <arguments>`.
+    pub fn tool_call(name: &str, arguments: &str) -> Self {
+        let label = format!("tool {name}: ");
+        Piece { label: label.len(), ..Piece::new(label + arguments, None) }
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+
+    /// Adds the piece to `out` as the scan gets it, its escapes read; `fixed`: no masked text is written back into it.
+    fn read_into(&self, out: &mut String, fixed: bool) {
+        let (label, text) = self.text.split_at(self.label);
+        let (text, added) = escapes::read(text, fixed);
+        out.push_str(label);
+        out.push_str(&text);
+        for added in [escapes::again(label), added].into_iter().flatten() {
+            out.push_str(ADDED);
+            out.push_str(&added);
+        }
+    }
 }
 
 /// Joins the pieces with a blank line and applies the character limit, keeping the first characters. Blank pieces
@@ -122,22 +202,18 @@ pub(crate) fn assemble_newest(pieces: Vec<Piece>, max_chars: usize) -> Result<Ex
 }
 
 #[derive(Clone, Copy)]
-enum Keep {
+pub(crate) enum Keep {
     First,
     Last,
 }
 
 fn assemble_keeping(pieces: Vec<Piece>, max_chars: usize, keep: Keep) -> Result<Extracted, ExtractError> {
-    let pieces: Vec<Piece> = pieces.into_iter().filter(|p| !p.text.trim().is_empty()).collect();
+    let pieces: Vec<Piece> = pieces.into_iter().filter(|p| !p.is_blank()).collect();
     if pieces.is_empty() {
         return Err(ExtractError::NoContent);
     }
-    let joined = pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(SEPARATOR);
-    let (text, truncated) = match keep {
-        Keep::First => truncate(joined, max_chars),
-        Keep::Last => truncate_keeping_last(joined, max_chars),
-    };
-    let slot = if truncated {
+    let (text, truncated) = scanned(&pieces, SEPARATOR, max_chars, keep);
+    let slot = if truncated || !maskable(&pieces) {
         Slot::Multi
     } else if let [only] = pieces.as_slice() {
         only.pointer.clone().map(Slot::Single).unwrap_or(Slot::Multi)
@@ -149,13 +225,63 @@ fn assemble_keeping(pieces: Vec<Piece>, max_chars: usize, keep: Keep) -> Result<
                 .collect(),
         )
     } else {
-        Slot::Multi
+        let stretch = |p: &Piece| match &p.pointer {
+            Some(pointer) => Stretch::Field(pointer.clone(), Some(p.text.chars().count())),
+            None => Stretch::Fixed(p.text.clone()),
+        };
+        Slot::Among(pieces.iter().map(stretch).collect())
     };
     Ok(Extracted { text, truncated, slot })
 }
 
+/// Whether masked text can be written back when these pieces make one scan.
+fn maskable(pieces: &[Piece]) -> bool {
+    pieces.iter().any(|p| p.pointer.is_some()) && pieces.iter().all(|p| p.pointer.is_some() || p.beside)
+}
+
+/// The text one scan gets for `pieces`, joined with `separator`, and whether a part of it was left out. The limit
+/// counts the pieces as they were sent, not what reading their escapes adds. When they are cut, what is left is read.
+pub(crate) fn scanned(pieces: &[Piece], separator: &str, max_chars: usize, keep: Keep) -> (String, bool) {
+    let joined = pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(separator);
+    let (sent, cut) = match keep {
+        Keep::First => truncate(joined, max_chars),
+        Keep::Last => truncate_keeping_last(joined, max_chars),
+    };
+    if !sent.contains(['\\', '\u{1b}']) {
+        return (sent, cut);
+    }
+    let mut text = String::new();
+    if cut {
+        Piece::new(sent.as_str(), None).read_into(&mut text, true);
+    } else {
+        let fixed = !maskable(pieces);
+        for (i, piece) in pieces.iter().enumerate() {
+            if i > 0 {
+                text.push_str(separator);
+            }
+            piece.read_into(&mut text, fixed || piece.beside);
+        }
+    }
+    let (text, over) = fitting(text, sent.len(), keep);
+    (text, cut || over)
+}
+
+/// A scan's text within what Prisma AIRS takes, and whether a part of it was left out: `sent` bytes were sent, and what
+/// reading their escapes added can take the text past the most one scan holds.
+pub(crate) fn fitting(text: String, sent: usize, keep: Keep) -> (String, bool) {
+    if text.len() <= MAX_BYTES || sent > MAX_BYTES {
+        return (text, false);
+    }
+    let whole = |at: &usize| text.is_char_boundary(*at);
+    let part = match keep {
+        Keep::First => &text[..(0..=MAX_BYTES).rev().find(whole).unwrap_or(0)],
+        Keep::Last => &text[(text.len() - MAX_BYTES..).find(whole).unwrap_or(0)..],
+    };
+    (part.to_string(), true)
+}
+
 /// The first `max_chars` characters (not bytes), and whether anything was cut.
-pub(crate) fn truncate(text: String, max_chars: usize) -> (String, bool) {
+fn truncate(text: String, max_chars: usize) -> (String, bool) {
     match text.char_indices().nth(max_chars) {
         None => (text, false),
         Some((byte, _)) => (text[..byte].to_string(), true),
@@ -170,6 +296,57 @@ fn truncate_keeping_last(text: String, max_chars: usize) -> (String, bool) {
     }
     let start = text.char_indices().nth(total - max_chars).map(|(byte, _)| byte).unwrap_or(0);
     (text[start..].to_string(), true)
+}
+
+/// The members of a chat message in which servers give a model's reasoning: a text, or a list of parts (OpenRouter's
+/// `reasoning_details`, LiteLLM's `thinking_blocks`).
+pub(crate) const REASONING: [&str; 4] = ["reasoning_content", "reasoning", "reasoning_details", "thinking_blocks"];
+
+/// The texts of a chat message's reasoning: a text as it is, anything else as its JSON. What an earlier member said too
+/// is not said again.
+pub(crate) fn reasoning(message: &Map<String, Value>) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for value in REASONING.iter().filter_map(|key| message.get(*key)).filter(|value| says_something(value)) {
+        let text = match value {
+            Value::String(text) => text.clone(),
+            parts => serde_json::to_string(&noted(parts, false, &texts)).unwrap_or_default(),
+        };
+        if !texts.contains(&text) {
+            texts.push(text);
+        }
+    }
+    texts
+}
+
+fn says_something(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) => false,
+        Value::Number(_) => true,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(items) => items.iter().any(says_something),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// A part of a model's reasoning as it is scanned. An encrypted or signed value, which only its provider reads, goes as
+/// a note of its length. It is one only where its name or its part's type says so (`sealed`) and it is one long run of
+/// base64 letters: words in such a place are text like any other. A text of `said` goes as a note that it stands above.
+fn noted(value: &Value, sealed: bool, said: &[String]) -> Value {
+    let base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/-_=".contains(&b);
+    match value {
+        Value::String(s) if sealed && s.len() >= 64 && s.bytes().all(base64) => {
+            Value::String(format!("<encrypted, {} characters>", s.len()))
+        }
+        Value::String(s) if said.contains(s) => Value::String("<as above>".into()),
+        Value::Array(items) => Value::Array(items.iter().map(|v| noted(v, sealed, said)).collect()),
+        Value::Object(map) => {
+            let kind = map.get("type").and_then(Value::as_str).unwrap_or_default();
+            let encrypted = kind.contains("encrypted") || kind.contains("redacted");
+            let sealed = |key: &str| key == "signature" || (encrypted && key == "data");
+            Value::Object(map.iter().map(|(k, v)| (k.clone(), noted(v, sealed(k), said))).collect())
+        }
+        other => other.clone(),
+    }
 }
 
 /// A non-text part as text to scan: its JSON, each string read by [`reading`], so URLs, names and unknown fields are

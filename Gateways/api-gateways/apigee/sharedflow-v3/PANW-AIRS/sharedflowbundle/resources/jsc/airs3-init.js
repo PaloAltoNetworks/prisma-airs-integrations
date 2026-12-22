@@ -19,12 +19,12 @@
         if (hookSettings !== null && SETTINGS[name] === 1) {
             var hv = hookSettings[name];
             if (hv === undefined || hv === null) { return null; }
-            hv = typeof hv === 'object' ? JSON.stringify(hv) : String(hv).replace(/^\s+|\s+$/g, '');
+            hv = typeof hv === 'object' ? JSON.stringify(hv) : String(hv).trim();
             return hv === '' ? null : hv;
         }
         var v = context.getVariable(name);
         if (v === null || v === undefined) { return null; }
-        v = String(v).replace(/^\s+|\s+$/g, '');
+        v = String(v).trim();
         return v === '' ? null : v;
     }
     function bool(name, dflt) {
@@ -73,11 +73,11 @@
     // The hook SharedFlows pass one parameter, hookMode (the leg), and no other: a FlowCallout's parameters stay set after it
     // returns (L6), so it is cleared at once (the proxy's own FlowCallout later on this exchange must not be taken for a
     // hook), and no proxy's own variable, such as type, is ever written. Any other value is not v3's, and is left alone.
-    var hmv = context.getVariable('hookMode'), hm = hmv === null || hmv === undefined ? '' : String(hmv).replace(/^\s+|\s+$/g, '');
+    var hmv = context.getVariable('hookMode'), hm = hmv === null || hmv === undefined ? '' : String(hmv).trim();
     var hookMode = hm === 'request' || hm === 'response', onReplyNow = raw('response.status.code') !== null;
     // v3.2: the hook SharedFlows deploy.sh writes run only for the listed base paths (a Condition on their FlowCallout) and
     // say so with hookGate=routes; for them an unreadable airs_hook refuses instead of passing unscanned.
-    var hgv = context.getVariable('hookGate'), gated = hookMode && String(hgv === null || hgv === undefined ? '' : hgv).replace(/^\s+|\s+$/g, '') === 'routes';
+    var hgv = context.getVariable('hookGate'), gated = hookMode && String(hgv === null || hgv === undefined ? '' : hgv).trim() === 'routes';
     if (hookMode) { context.setVariable('hookMode', ''); if (hgv !== null && hgv !== undefined && hgv !== '') { context.setVariable('hookGate', ''); } }
     var prior = AIRS3.get(onReplyNow ? 'scannedResponse' : 'scannedRequest');
     AIRS3.set('hook', hookMode ? 'true' : 'false');
@@ -154,7 +154,7 @@
     if (roles !== null) {
         var parts = roles.toLowerCase().split(',');
         for (var p = 0; p < parts.length; p++) {
-            var r = parts[p].replace(/^\s+|\s+$/g, '');
+            var r = parts[p].trim();
             if (r === 'user' || r === 'tool') { continue; }                     // tool results are always read
             if (r === 'system' || r === 'developer') { if (roleList.indexOf('system') < 0) { roleList.push('system'); } continue; }
             if (r === 'assistant') { if (roleList.indexOf('assistant') < 0) { roleList.push('assistant'); } continue; }
