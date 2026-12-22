@@ -1,0 +1,227 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Prisma AIRS interceptor for Amazon Bedrock AgentCore Gateway (MCP, inference and HTTP traffic): one Lambda function
+  for the REQUEST and RESPONSE interception points, its role and log group, and the permission for the gateway's
+  execution role to invoke it. Package and deploy with "aws cloudformation package" and "aws cloudformation deploy", then attach the function
+  to the gateway with deploy/attach.py.
+
+Parameters:
+  ApiKeySecretArn:
+    Type: String
+    Description: ARN of an existing Secrets Manager secret that holds the Prisma AIRS API key (the key itself, or JSON {"api_key":"..."}).
+    AllowedPattern: "^arn:aws[a-zA-Z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+  SecretKmsKeyArn:
+    Type: String
+    Default: ""
+    Description: The customer managed KMS key that encrypts the secret, if it is not the AWS managed key. Leave empty otherwise.
+  ProfileName:
+    Type: String
+    Default: ""
+    Description: Prisma AIRS AI security profile name (set this or ProfileId).
+  ProfileId:
+    Type: String
+    Default: ""
+    Description: Prisma AIRS AI security profile id (set this or ProfileName).
+  AirsUrl:
+    Type: String
+    Default: https://service.api.aisecurity.paloaltonetworks.com
+    AllowedPattern: "^https://.+$"
+    Description: Prisma AIRS regional endpoint. US by default; EU (Germany) is https://service-de.api.aisecurity.paloaltonetworks.com.
+  OnError:
+    Type: String
+    Default: block
+    AllowedValues: [block, allow]
+    Description: What happens when Prisma AIRS is unreachable, times out, answers 5xx or 429, sends an answer without a verdict, or no key or profile is set. block refuses the call; allow lets it through and logs it.
+  OnUnscannable:
+    Type: String
+    Default: block
+    AllowedValues: [block, allow]
+    Description: What happens to content that cannot be read as text - images, audio, video, documents and other binary content, a block or item type the readers do not know, a compressed body that cannot be decompressed within 6 MiB, an event stream that cannot be decoded, a body that is not JSON (its text is then still scanned) - and to the batches of the gateway's STREAM response mode, which are never scanned. Content nested more than 512 levels deep is blocked either way.
+  ApplyMaskedData:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: true writes the masked copy from Prisma AIRS into the content instead of blocking (needs a profile that masks sensitive data) - MCP tool arguments and results, the user, system and tool-result text of inference and HTTP requests, and the text of replies that are not streamed. Sensitive data that cannot be masked in every copy (streamed replies, logprobs, audio and the other content the README lists) blocks, and so does a point where another scan met an outage, a refusal or the time budget, or a detection did not run.
+  AppName:
+    Type: String
+    Default: ""
+    Description: metadata.app_name is "AWS-AgentCore-Gateway-" followed by this value.
+  ScanTimeoutSeconds:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 60
+    Description: Seconds allowed for each scan request.
+  ChunkChars:
+    Type: Number
+    Default: 20000
+    MinValue: 1000
+    MaxValue: 90000
+    Description: Characters per scan; longer content is split and every part is scanned.
+  Identity:
+    Type: String
+    Default: iam
+    AllowedValues: [iam, jwt-sub]
+    Description: iam - metadata.app_user is the caller's IAM principal on MCP traffic; inference and HTTP events carry no IAM principal, so those routes send no app_user. jwt-sub - the bearer token's sub claim, read only when request headers are passed to the interceptor (deploy/attach.py --identity jwt-sub).
+  StrictVerdict:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: Treat an allow whose detection services timed out or failed as an error.
+  ProviderWebTools:
+    Type: String
+    Default: allow
+    AllowedValues: [allow, block]
+    Description: block refuses requests that declare web search or fetch tools, or MCP servers, that the model provider runs (what they read reaches the model unscanned), on the inference routes and on passthrough paths wherever the body has a model API's shape.
+  GatewayRoleArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-zA-Z-]*:iam::[0-9]{12}:role/.+$"
+    Description: The gateway's execution role, which the stack allows to invoke the function. This adds a caller and takes none away; principals of the account whose own IAM policies allow lambda:InvokeFunction can still invoke it.
+  FunctionName:
+    Type: String
+    Default: prisma-airs-gateway-interceptor
+    AllowedPattern: "^[a-zA-Z0-9-_]{1,64}$"
+    Description: Name of the interceptor function.
+  FunctionTimeoutSeconds:
+    Type: Number
+    Default: 30
+    MinValue: 5
+    MaxValue: 900
+    Description: Lambda timeout. The interceptor keeps a two-second margin and blocks when its time runs out. Keep it at 35 or less - the gateway was measured waiting at least 40 seconds at REQUEST and 35 at RESPONSE (longer waits were not measured), and 30 seconds for each batch in STREAM mode; when the gateway stops waiting first, the client gets the gateway's own error instead of the block.
+  MemorySize:
+    Type: Number
+    Default: 1024
+    MinValue: 128
+    MaxValue: 10240
+    Description: Lambda memory in MB (bodies of several MB, large tool lists and results need it).
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+    Description: Days the decision log is kept.
+  ResourceTag:
+    Type: String
+    Default: Project=prisma-airs-gateway
+    AllowedPattern: "^$|^[^=]+=.*$"
+    Description: One tag for every resource, as Key=Value (empty for none). Pass more with "aws cloudformation deploy --tags".
+
+Conditions:
+  HasKmsKey: !Not [!Equals [!Ref SecretKmsKeyArn, ""]]
+  HasTag: !Not [!Equals [!Ref ResourceTag, ""]]
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${FunctionName}"
+      RetentionInDays: !Ref LogRetentionDays
+      Tags: !If
+        - HasTag
+        - - Key: !Select [0, !Split ["=", !Ref ResourceTag]]
+            Value: !Select [1, !Split ["=", !Ref ResourceTag]]
+        - !Ref AWS::NoValue
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Prisma AIRS gateway interceptor - its own log group and the API key secret, nothing else.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-own-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt [LogGroup, Arn]
+        - PolicyName: read-api-key-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ApiKeySecretArn
+      Tags: !If
+        - HasTag
+        - - Key: !Select [0, !Split ["=", !Ref ResourceTag]]
+            Value: !Select [1, !Split ["=", !Ref ResourceTag]]
+        - !Ref AWS::NoValue
+
+  SecretKeyDecrypt:
+    Type: AWS::IAM::RolePolicy
+    Condition: HasKmsKey
+    Properties:
+      RoleName: !Ref Role
+      PolicyName: decrypt-api-key-secret
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: kms:Decrypt
+            Resource: !Ref SecretKmsKeyArn
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+
+  Function:
+    Type: AWS::Lambda::Function
+    Metadata:
+      cfn-lint:
+        config:
+          ignore_checks: [W3002]   # a local code path: "aws cloudformation package" uploads the module and fills it in
+    Properties:
+      FunctionName: !Ref FunctionName
+      Description: Prisma AIRS interceptor for Amazon Bedrock AgentCore Gateway (MCP, inference and HTTP traffic)
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: prisma_airs_gateway.handler
+      Code: dist/prisma_airs_gateway.zip   # built by deploy/make_zip.py
+      Role: !GetAtt [Role, Arn]
+      Timeout: !Ref FunctionTimeoutSeconds
+      MemorySize: !Ref MemorySize
+      LoggingConfig:
+        LogGroup: !Ref LogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          PRISMA_AIRS_API_KEY_SECRET_ARN: !Ref ApiKeySecretArn
+          PRISMA_AIRS_PROFILE_NAME: !Ref ProfileName
+          PRISMA_AIRS_PROFILE_ID: !Ref ProfileId
+          PRISMA_AIRS_URL: !Ref AirsUrl
+          PRISMA_AIRS_ON_ERROR: !Ref OnError
+          PRISMA_AIRS_ON_UNSCANNABLE: !Ref OnUnscannable
+          PRISMA_AIRS_APPLY_MASKED_DATA: !Ref ApplyMaskedData
+          PRISMA_AIRS_APP_NAME: !Ref AppName
+          PRISMA_AIRS_TIMEOUT_S: !Ref ScanTimeoutSeconds
+          PRISMA_AIRS_CHUNK_CHARS: !Ref ChunkChars
+          PRISMA_AIRS_IDENTITY: !Ref Identity
+          PRISMA_AIRS_STRICT_VERDICT: !Ref StrictVerdict
+          PRISMA_AIRS_PROVIDER_WEB_TOOLS: !Ref ProviderWebTools
+      Tags: !If
+        - HasTag
+        - - Key: !Select [0, !Split ["=", !Ref ResourceTag]]
+            Value: !Select [1, !Split ["=", !Ref ResourceTag]]
+        - !Ref AWS::NoValue
+
+  GatewayInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt [Function, Arn]
+      Action: lambda:InvokeFunction
+      Principal: !Ref GatewayRoleArn
+
+Outputs:
+  FunctionArn:
+    Description: The interceptor function. Attach it to the gateway with deploy/attach.py.
+    Value: !GetAtt [Function, Arn]
+  LogGroupName:
+    Description: Where the interceptor writes one line per decision.
+    Value: !Ref LogGroup

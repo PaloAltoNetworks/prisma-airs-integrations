@@ -1,0 +1,33 @@
+{
+ "scenario": "responses_plain",
+ "route": "responses",
+ "case": "plain",
+ "point": "REQUEST",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/responses",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLW1hbnRsZS9hY21lLmdlbi1vc3MtMjBiIiwgImlucHV0IjogIlNheSBoZWxsbyBpbiB0aHJlZSB3b3Jkcy4iLCAibWF4X291dHB1dF90b2tlbnMiOiAzMDAsICJyZWFzb25pbmciOiB7ImVmZm9ydCI6ICJsb3cifSwgInN0b3JlIjogZmFsc2V9"
+   },
+   "gatewayResponse": null
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000038",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "scenario": "messages_brief55_tool_use_buffered",
+ "route": "messages",
+ "case": "brief55_tool_use_buffered",
+ "point": "REQUEST",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [],
+ "probe_action": "pass",
+ "event_bytes": 848,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/messages",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svZ2xvYmFsLmdsb2JleC5wb2V0LWJyaWVmLTUtNSIsICJtYXhfdG9rZW5zIjogMjAwLCAic3lzdGVtIjogIllvdSBhcmUgYSBoZWxwZnVsIGFzc2lzdGFudC4gS2VlcCBhbnN3ZXJzIHNob3J0LiIsICJtZXNzYWdlcyI6IFt7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogIldoYXQgaXMgdGhlIHdlYXRoZXIgaW4gQmVybGluPyBVc2UgdGhlIGdldF93ZWF0aGVyIHRvb2wuIChub25jZSBmN2YzMjZmMCkifV0sICJ0b29scyI6IFt7Im5hbWUiOiAiZ2V0X3dlYXRoZXIiLCAiZGVzY3JpcHRpb24iOiAiR2V0IHRoZSBjdXJyZW50IHdlYXRoZXIgZm9yIGEgY2l0eS4iLCAiaW5wdXRfc2NoZW1hIjogeyJ0eXBlIjogIm9iamVjdCIsICJwcm9wZXJ0aWVzIjogeyJjaXR5IjogeyJ0eXBlIjogInN0cmluZyJ9fSwgInJlcXVpcmVkIjogWyJjaXR5Il19fV0sICJ0b29sX2Nob2ljZSI6IHsidHlwZSI6ICJ0b29sIiwgIm5hbWUiOiAiZ2V0X3dlYXRoZXIifX0="
+   },
+   "gatewayResponse": null
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000005",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

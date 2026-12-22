@@ -1,0 +1,85 @@
+{
+ "scenario": "invoke_stream_poet_brief55_max2",
+ "route": "invoke_stream",
+ "case": "poet_brief55_max2",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, STREAM, maxEventsPerInvocation 2), scrubbed; tests read 'event'; only the first STREAM batch is kept; provider and model names replaced by placeholders",
+ "markers": [],
+ "mode": "STREAM",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/model/example-bedrock/global.globex.poet-brief-5-5/invoke-with-response-stream",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJnbG9iZXhfdmVyc2lvbiI6ICJiZWRyb2NrLTIwMjMtMDUtMzEiLCAibWF4X3Rva2VucyI6IDY0LCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInVzZXIiLCAiY29udGVudCI6ICJTYXkgaGVsbG8gaW4gdGhyZWUgd29yZHMuIChub25jZSA3MjM2MjNmYikifV19"
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000240",
+     "X-Amzn-Bedrock-Content-Type": "application/json",
+     "Date": "Sat, 19 Dec 2026 00:39:05 GMT",
+     "Content-Type": "application/vnd.amazon.eventstream"
+    },
+    "body": null,
+    "contentType": "application/vnd.amazon.eventstream",
+    "isStreamingResponse": true,
+    "events": [
+     {
+      "event": "chunk",
+      "data": {
+       "type": "message_start",
+       "message": {
+        "model": "poet-brief-5-5",
+        "id": "msg_bdrk_cfu3dyzq6l5af3lemgveqfo36cpci2oyxhnlllpj6y2iwfnd44uq",
+        "type": "message",
+        "role": "assistant",
+        "content": [],
+        "container": null,
+        "stop_reason": null,
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+         "input_tokens": 26,
+         "cache_creation_input_tokens": 0,
+         "cache_read_input_tokens": 0,
+         "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+         },
+         "output_tokens": 4,
+         "service_tier": "standard"
+        }
+       }
+      }
+     },
+     {
+      "event": "chunk",
+      "data": {
+       "type": "content_block_start",
+       "index": 0,
+       "content_block": {
+        "type": "text",
+        "text": ""
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ "request_id_constant": true,
+ "containers": 1,
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000239",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

@@ -1,0 +1,102 @@
+{
+ "scenario": "responses_stream_max2",
+ "route": "responses",
+ "case": "stream_max2",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, STREAM, maxEventsPerInvocation 2), scrubbed; tests read 'event'; only the first STREAM batch is kept; provider and model names replaced by placeholders",
+ "markers": [],
+ "mode": "STREAM",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/responses",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLW1hbnRsZS9hY21lLmdlbi1vc3MtMjBiIiwgImlucHV0IjogIlNheSBoZWxsbyBpbiB0aHJlZSB3b3Jkcy4gKG5vbmNlIDI0OTYzY2U3KSIsICJtYXhfb3V0cHV0X3Rva2VucyI6IDMwMCwgInJlYXNvbmluZyI6IHsiZWZmb3J0IjogImxvdyJ9LCAic3RvcmUiOiBmYWxzZSwgInN0cmVhbSI6IHRydWV9"
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "access-control-allow-origin": "*",
+     "x-request-id": "req_5zwfob63mre3u43kk2g4dnqpxm36idj25ztkshdxb5y62ju5yf4a",
+     "x-amzn-requestid": "req_5zwfob63mre3u43kk2g4dnqpxm36idj25ztkshdxb5y62ju5yf4a",
+     "vary": "origin, access-control-request-method, access-control-request-headers",
+     "cache-control": "no-cache",
+     "Date": "Sat, 19 Dec 2026 00:38:56 GMT",
+     "Content-Type": "text/event-stream",
+     "access-control-expose-headers": "x-amzn-requestid,x-request-id,date,x-amzn-usage-reservation-quota,x-amzn-usage-reservation-remaining-quota,x-amzn-usage-reservation-spillover,x-amzn-gateway-arn,x-amzn-gateway-limit-name,x-amzn-gateway-limit-unit,x-amzn-gateway-limit,x-amzn-gateway-limit-remaining,x-amzn-gateway-limit-used-percent,x-amzn-gateway-limit-refill,x-amzn-gateway-limit-reset-at,retry-after,x-codex-primary-used-percent,x-codex-primary-window-minutes,x-codex-primary-reset-at,globex-ratelimit-unified-status,globex-ratelimit-unified-reset,globex-ratelimit-unified-representative-claim,globex-ratelimit-unified-overage-status,globex-ratelimit-unified-overage-reset,globex-ratelimit-unified-overage-utilization,globex-ratelimit-unified-overage-surpassed-threshold,x-amzn-gateway-retries,x-amzn-gateway-retries-effective,x-amzn-gateway-retry-reason,retry-after-ms,x-should-retry,x-amzn-gateway-circuit,x-amzn-gateway-provider,x-amzn-gateway-refusal"
+    },
+    "body": null,
+    "contentType": "text/event-stream",
+    "isStreamingResponse": true,
+    "events": [
+     {
+      "data": {
+       "response": {
+        "background": false,
+        "created_at": 1797640736.0,
+        "error": null,
+        "id": "resp_vkdrwzttsigbkv7jual2zvjwm7f6b4jxis3fuqcanyrimlj7uzra",
+        "incomplete_details": null,
+        "instructions": null,
+        "metadata": null,
+        "model": "acme.gen-oss-20b",
+        "object": "response",
+        "output": [],
+        "parallel_tool_calls": true,
+        "service_tier": "auto",
+        "status": "in_progress",
+        "temperature": 1.0,
+        "tool_choice": "auto",
+        "tools": [],
+        "top_p": 1.0,
+        "truncation": "disabled"
+       },
+       "sequence_number": 0,
+       "type": "response.created"
+      }
+     },
+     {
+      "data": {
+       "response": {
+        "background": false,
+        "created_at": 1797640736.0,
+        "error": null,
+        "id": "resp_vkdrwzttsigbkv7jual2zvjwm7f6b4jxis3fuqcanyrimlj7uzra",
+        "incomplete_details": null,
+        "instructions": null,
+        "metadata": null,
+        "model": "acme.gen-oss-20b",
+        "object": "response",
+        "output": [],
+        "parallel_tool_calls": true,
+        "service_tier": "auto",
+        "status": "in_progress",
+        "temperature": 1.0,
+        "tool_choice": "auto",
+        "tools": [],
+        "top_p": 1.0,
+        "truncation": "disabled"
+       },
+       "sequence_number": 1,
+       "type": "response.in_progress"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "request_id_constant": true,
+ "containers": 1,
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000234",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

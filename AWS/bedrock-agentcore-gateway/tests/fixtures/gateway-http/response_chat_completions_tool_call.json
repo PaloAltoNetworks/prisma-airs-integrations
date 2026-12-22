@@ -1,0 +1,44 @@
+{
+ "scenario": "chat_completions_tool_call",
+ "route": "chat_completions",
+ "case": "tool_call",
+ "point": "RESPONSE",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/chat/completions",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svYWNtZS5nZW4tb3NzLTIwYi0xOjAiLCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInN5c3RlbSIsICJjb250ZW50IjogIllvdSBhcmUgYSBoZWxwZnVsIGFzc2lzdGFudC4gS2VlcCBhbnN3ZXJzIHNob3J0LiJ9LCB7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogIldoYXQgaXMgdGhlIHdlYXRoZXIgaW4gQmVybGluPyBVc2UgdGhlIGdldF93ZWF0aGVyIHRvb2wuIn1dLCAibWF4X3Rva2VucyI6IDQwMCwgInJlYXNvbmluZ19lZmZvcnQiOiAibG93IiwgInRvb2xzIjogW3sidHlwZSI6ICJmdW5jdGlvbiIsICJmdW5jdGlvbiI6IHsibmFtZSI6ICJnZXRfd2VhdGhlciIsICJkZXNjcmlwdGlvbiI6ICJHZXQgdGhlIGN1cnJlbnQgd2VhdGhlciBmb3IgYSBjaXR5LiIsICJwYXJhbWV0ZXJzIjogeyJ0eXBlIjogIm9iamVjdCIsICJwcm9wZXJ0aWVzIjogeyJjaXR5IjogeyJ0eXBlIjogInN0cmluZyJ9fSwgInJlcXVpcmVkIjogWyJjaXR5Il19fX1dfQ=="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "X-Request-ID": "00000000-0000-4000-8000-000000000010",
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000010",
+     "Date": "Fri, 18 Dec 2026 23:42:10 GMT",
+     "Content-Type": "application/json"
+    },
+    "body": "eyJjaG9pY2VzIjpbeyJmaW5pc2hfcmVhc29uIjoidG9vbF9jYWxscyIsImluZGV4IjowLCJsb2dwcm9icyI6bnVsbCwibWVzc2FnZSI6eyJjb250ZW50IjoiPHJlYXNvbmluZz5XZSBuZWVkIHRvIGNhbGwgZnVuY3Rpb24uPC9yZWFzb25pbmc+IiwicmVmdXNhbCI6bnVsbCwicm9sZSI6ImFzc2lzdGFudCIsInRvb2xfY2FsbHMiOlt7ImZ1bmN0aW9uIjp7ImFyZ3VtZW50cyI6IntcImNpdHlcIjpcIkJlcmxpblwifSIsIm5hbWUiOiJnZXRfd2VhdGhlciJ9LCJpZCI6ImNoYXRjbXBsLXRvb2wtOTY1Y2ZiNDZlMjA4NzNiMCIsInR5cGUiOiJmdW5jdGlvbiJ9XX19XSwiY3JlYXRlZCI6MTc5NzYzNzMzMCwiaWQiOiJjaGF0Y21wbC0wMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDkiLCJtb2RlbCI6ImFjbWUuZ2VuLW9zcy0yMGItMTowIiwib2JqZWN0IjoiY2hhdC5jb21wbGV0aW9uIiwic2VydmljZV90aWVyIjoiZGVmYXVsdCIsInVzYWdlIjp7ImNvbXBsZXRpb25fdG9rZW5zIjozMCwicHJvbXB0X3Rva2VucyI6MTQ4LCJ0b3RhbF90b2tlbnMiOjE3OH19",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000008",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

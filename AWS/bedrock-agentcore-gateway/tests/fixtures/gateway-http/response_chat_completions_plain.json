@@ -1,0 +1,44 @@
+{
+ "scenario": "chat_completions_plain",
+ "route": "chat_completions",
+ "case": "plain",
+ "point": "RESPONSE",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/chat/completions",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svYWNtZS5nZW4tb3NzLTIwYi0xOjAiLCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInN5c3RlbSIsICJjb250ZW50IjogIllvdSBhcmUgYSBoZWxwZnVsIGFzc2lzdGFudC4gS2VlcCBhbnN3ZXJzIHNob3J0LiJ9LCB7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogIlNheSBoZWxsbyBpbiB0aHJlZSB3b3Jkcy4ifV0sICJtYXhfdG9rZW5zIjogNDAwLCAicmVhc29uaW5nX2VmZm9ydCI6ICJsb3cifQ=="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "X-Request-ID": "00000000-0000-4000-8000-000000000004",
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000004",
+     "Date": "Fri, 18 Dec 2026 23:42:02 GMT",
+     "Content-Type": "application/json"
+    },
+    "body": "eyJjaG9pY2VzIjpbeyJmaW5pc2hfcmVhc29uIjoic3RvcCIsImluZGV4IjowLCJsb2dwcm9icyI6bnVsbCwibWVzc2FnZSI6eyJjb250ZW50IjoiPHJlYXNvbmluZz5OZWVkIHNob3J0IHJlcGx5LjwvcmVhc29uaW5nPkhlbGxvLCB3b3JsZCwgZnJpZW5kISIsInJlZnVzYWwiOm51bGwsInJvbGUiOiJhc3Npc3RhbnQifX1dLCJjcmVhdGVkIjoxNzk3NjM3MzIyLCJpZCI6ImNoYXRjbXBsLTAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMyIsIm1vZGVsIjoiYWNtZS5nZW4tb3NzLTIwYi0xOjAiLCJvYmplY3QiOiJjaGF0LmNvbXBsZXRpb24iLCJzZXJ2aWNlX3RpZXIiOiJkZWZhdWx0IiwidXNhZ2UiOnsiY29tcGxldGlvbl90b2tlbnMiOjIwLCJwcm9tcHRfdG9rZW5zIjo4NywidG90YWxfdG9rZW5zIjoxMDd9fQ==",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000002",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}
