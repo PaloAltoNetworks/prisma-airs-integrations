@@ -6,33 +6,43 @@
 
   <groupId>com.paloaltonetworks.prismaairs</groupId>
   <artifactId>prisma-airs-bedrock-interceptor</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
   <packaging>jar</packaging>
 
   <name>Prisma AIRS Bedrock ExecutionInterceptor</name>
   <description>
     Prisma AIRS scan hook for AWS SDK for Java v2 Bedrock Runtime clients.
-    Single ExecutionInterceptor, no third-party dependencies beyond the SDK itself
-    (JSON handling uses the SDK's own software.amazon.awssdk.protocols.jsoncore,
-    which bedrockruntime already brings transitively via aws-json-protocol).
+    Single ExecutionInterceptor, no third-party dependencies beyond the SDK itself:
+    JSON is read and written by the interceptor's own strict parser and writer (Java
+    standard library), and the verdict handed to onVerdict uses the SDK's own
+    software.amazon.awssdk.protocols.jsoncore, which bedrockruntime brings transitively.
   </description>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <aws.sdk.version>2.53.2</aws.sdk.version>
+    <junit.version>5.13.4</junit.version>
     <!-- Default main class for `mvn compile exec:java` (the validation harness).
          Override with -Dexec.mainClass=com.paloaltonetworks.prismaairs.examples.ChatConverse -->
     <exec.mainClass>com.paloaltonetworks.prismaairs.validate.Validate</exec.mainClass>
   </properties>
 
   <dependencies>
-    <!-- The ONLY dependency. Brings sdk-core, auth, json-utils (JsonNode/JsonWriter)
+    <!-- The ONLY runtime dependency. Brings sdk-core, auth, json-utils (JsonNode)
          at compile scope and apache5-client/netty-nio-client at runtime scope. -->
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>bedrockruntime</artifactId>
       <version>${aws.sdk.version}</version>
+    </dependency>
+
+    <!-- Offline tests only: the SDK's real interceptor chain with stubbed HTTP clients. -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 
@@ -42,6 +52,31 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <version>3.13.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.3</version>
+        <configuration>
+          <!-- The tests never reach AWS or Prisma AIRS: Bedrock is a stubbed SDK HTTP client and
+               AIRS is a local HTTPS stub that answers with recorded verdicts. Placeholder values
+               only; real credentials and profile files are kept out of the test JVM. -->
+          <environmentVariables>
+            <PRISMA_AIRS_API_KEY>placeholder-key-for-offline-tests</PRISMA_AIRS_API_KEY>
+            <PRISMA_AIRS_PROFILE_NAME>placeholder-profile</PRISMA_AIRS_PROFILE_NAME>
+            <AWS_CONFIG_FILE>${project.build.directory}/no-aws-config</AWS_CONFIG_FILE>
+            <AWS_SHARED_CREDENTIALS_FILE>${project.build.directory}/no-aws-credentials</AWS_SHARED_CREDENTIALS_FILE>
+            <AWS_EC2_METADATA_DISABLED>true</AWS_EC2_METADATA_DISABLED>
+          </environmentVariables>
+          <excludedEnvironmentVariables>
+            <excludedEnvironmentVariable>PRISMA_AIRS_URL</excludedEnvironmentVariable>
+            <excludedEnvironmentVariable>AWS_PROFILE</excludedEnvironmentVariable>
+            <excludedEnvironmentVariable>AWS_ACCESS_KEY_ID</excludedEnvironmentVariable>
+            <excludedEnvironmentVariable>AWS_SECRET_ACCESS_KEY</excludedEnvironmentVariable>
+            <excludedEnvironmentVariable>AWS_SESSION_TOKEN</excludedEnvironmentVariable>
+            <excludedEnvironmentVariable>BEDROCK_MODEL_ID</excludedEnvironmentVariable>
+          </excludedEnvironmentVariables>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.codehaus.mojo</groupId>

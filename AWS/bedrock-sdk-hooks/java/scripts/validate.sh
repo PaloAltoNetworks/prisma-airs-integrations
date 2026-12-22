@@ -2,10 +2,12 @@
 # Validation for the Prisma AIRS Bedrock ExecutionInterceptor -- real scans, no mocks.
 #
 #   scripts/validate.sh             # core checks, no AWS account needed
-#   scripts/validate.sh --bedrock   # + a real Bedrock round trip (needs AWS creds)
+#   scripts/validate.sh --bedrock   # + real Bedrock round trips (needs AWS creds and BEDROCK_MODEL_ID)
 #
 # Needs PRISMA_AIRS_API_KEY and PRISMA_AIRS_PROFILE_NAME in the environment
-# (see examples/env.example), a JDK 17+, and Maven.
+# (see examples/env.example), a JDK 17+, and Maven. Run it once per security
+# profile you use: a profile that masks data and one that blocks it answer the
+# masking checks differently, and each check says which answer it saw.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
