@@ -47,6 +47,26 @@ def test_a_blocked_text_is_scanned_again_on_every_call(bedrock, airs):
     assert fake.sent == []
 
 
+@pytest.mark.parametrize("style", ["raise", "respond"])
+def test_a_blocked_turn_left_in_the_history_blocks_the_next_call_until_it_is_cut(bedrock, airs, style):
+    """What an agent framework that keeps the user's message after a blocked call runs into."""
+    client, fake = bedrock(on_block=style)
+    history = [user("hello"), {"role": "assistant", "content": [{"text": "Hi."}]}]
+
+    def ask(messages):
+        fake.converse([{"text": "ok"}])
+        try:
+            return client.converse(modelId=MODEL, messages=messages)["stopReason"] != "content_filtered"
+        except H.PrismaAirsBlocked:
+            return False
+
+    refused = history + [user(INJECTION)]
+    assert ask(refused) is False
+    left = refused + [{"role": "assistant", "content": [{"text": "Blocked."}]}]
+    assert ask(left + [user("What is the refund window?")]) is False
+    assert ask(history + [user("What is the refund window?")]) is True
+
+
 def test_an_allow_that_came_from_an_outage_is_not_cached(bedrock, airs):
     import socket
     client, fake = bedrock(on_error="allow")

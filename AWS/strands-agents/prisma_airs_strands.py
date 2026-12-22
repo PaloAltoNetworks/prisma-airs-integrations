@@ -24,8 +24,9 @@ Where each scan runs, and how a block is enforced:
                  not called.
     response     AfterModelCallEvent: the reply. This hook permits only `retry`,
                  so a blocked reply is discarded and the model called again, up
-                 to `retry_limit`; then the invocation raises
-                 PrismaAirsResponseBlocked. Strands middleware can now replace a
+                 to `retry_limit`; then the block notice closes the turn and the
+                 invocation raises PrismaAirsResponseBlocked, so the next
+                 question runs normally. Strands middleware can now replace a
                  reply and hold a stream until a verdict; this provider does not
                  do that yet.
     tool input   BeforeToolCallEvent: a block sets `cancel_tool`.
@@ -1499,8 +1500,8 @@ class PrismaAIRSHooks(HookProvider):
             invocation = self._invocation(event.agent, keep=True)
             invocation["retries"] = 0
             if self._unreadable(event.agent, "response", "response could not be read: %s" % exc) is not None:
-                raise PrismaAirsResponseBlocked({"action": "block", "category": "unscannable"},
-                                                invocation["transaction_id"], 0) from None
+                raise await self._refused(event.agent, {"action": "block", "category": "unscannable"},
+                                          invocation["transaction_id"], 0) from None
 
     async def _response_leg(self, event):
         agent = event.agent
@@ -1533,20 +1534,20 @@ class PrismaAIRSHooks(HookProvider):
             # this fails closed at once.
             invocation["retries"] = 0
             self._log("response", "unscannable", tid, 0.0, note="content not readable as text")
-            raise PrismaAirsResponseBlocked({"action": "block", "category": "unscannable"}, tid, 0)
+            raise await self._refused(agent, {"action": "block", "category": "unscannable"}, tid, 0)
         if not main.parts:
             # A tool-use turn carries no text; the tool legs cover it. Skip, do not retry.
             invocation["retries"] = 0
             if not has_tool and not main.unreadable and self.on_unscannable == "block":
                 self._log("response", "unscannable", tid, 0.0, note="no text to scan")
-                raise PrismaAirsResponseBlocked({"action": "block", "category": "unscannable"}, tid, 0)
+                raise await self._refused(agent, {"action": "block", "category": "unscannable"}, tid, 0)
             self._remember(agent, segments)
             return
         parts, too_large = _scan_plan([main.text()], [main.sent_length()], self.chunk_chars)
         if too_large:
             invocation["retries"] = 0
             self._log("response", "block", tid, 0.0, note="too_large")
-            raise PrismaAirsResponseBlocked({"action": "block", "category": "too_large"}, tid, 0)
+            raise await self._refused(agent, {"action": "block", "category": "too_large"}, tid, 0)
         answers = await self._scan_all(agent, [("response", {"response": part}) for part in parts])
         decision, verdict, _ = self._outcome(answers, ["response"] * len(parts))
         if decision == "allow":
@@ -1565,7 +1566,30 @@ class PrismaAIRSHooks(HookProvider):
         # Retries exhausted: fail closed. The blocked message is discarded by the framework and never added to
         # history. `count - 1` is the number of retries actually performed.
         invocation["retries"] = 0
-        raise PrismaAirsResponseBlocked(verdict, tid, count - 1)
+        raise await self._refused(agent, verdict, tid, count - 1)
+
+    async def _refused(self, agent, verdict, transaction_id, retries):
+        """The error that ends the invocation when a reply stays blocked, once its turn is closed."""
+        await self._close_turn(agent, self._reason("response", verdict))
+        return PrismaAirsResponseBlocked(verdict, transaction_id, retries)
+
+    async def _close_turn(self, agent, notice):
+        """End the turn of a refused reply with the block notice. The reply itself never entered the conversation, so
+        the user's turn is still open: left like that, it would go to the model again with the next question, for the
+        same reply to be refused again."""
+        messages = getattr(agent, "messages", None)
+        if not isinstance(messages, list) or not messages or messages[-1].get("role") != "user":
+            return
+        message = {"role": "assistant", "content": [{"text": notice}]}
+        try:
+            add = getattr(agent, "_append_messages", None)      # Strands' own way: a session manager saves it too
+            if add is not None:
+                await add(message)
+        except Exception as exc:  # closing the turn must not hide the block
+            logger.warning("prisma_airs %s", json.dumps({"warning": "block notice not saved", "error": _scrub(exc)}))
+        if messages[-1].get("role") == "user":
+            messages.append(message)
+        self._remember(agent, _message_segments(message))
 
     # -- the tool legs --------------------------------------------------------
 
