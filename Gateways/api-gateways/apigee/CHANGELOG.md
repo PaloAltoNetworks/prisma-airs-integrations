@@ -6,6 +6,22 @@ Each version of this integration, newest first.
 - **A new version can change behaviour,** and nothing changes in your deployment until you deploy it yourself. Before you upgrade, read the version's **Changes you'll notice** and **Security** below, and [MIGRATION.md](sharedflow-v3/MIGRATION.md), which lists every change.
 - **To hear about a new version,** subscribe to this file's feed, which is meant to change only when a version is released: https://github.com/PaloAltoNetworks/prisma-airs-integrations/commits/main/Gateways/api-gateways/apigee/CHANGELOG.md.atom
 
+## 3.2.1 (2026-12-17)
+
+A fix release of the SharedFlow in [`sharedflow-v3/`](sharedflow-v3/). We recommend updating, which means deploying the SharedFlow again and nothing else: no setting changes ([MIGRATION.md, v3.2 to v3.2.1](sharedflow-v3/MIGRATION.md#v32-to-v321)).
+
+**Fixed**
+- JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and `\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it ([README](sharedflow-v3/README.md#escapes)).
+- Chat Completions: `reasoning_details` and `thinking_blocks`, which OpenRouter and LiteLLM add to a message, and a reasoning that isn't a string are scanned, in a reply and, with `scanMessageRoles` set to `assistant`, in a request. A client that asked for a stream gets the two lists too.
+- Gemini's `streamGenerateContent` without `alt=sse`, and any other stream put back together: a thought, the answer, a refusal, a tool call and a citation are each scanned as a text of their own, so none runs into the next.
+- A data URI with a long run of base64 padding, and a header, path or `stream` value with a long run of spaces or slashes, are read in time that grows in step with their length.
+
+**Changes you'll notice**
+- A text with many escapes makes a longer scan. `maxScanChars` and the log's `chars` still count the text as it was sent.
+- Reasoning that is now scanned counts toward `maxScanChars`, so a reply with very long reasoning can be refused as too large.
+- A mask that shows only once a text's escapes are read has no place in the text as it was sent, so that content is blocked.
+- A `tools/list` answer that shows JSON inside a tool's description takes a second scan, as text.
+
 ## 3.2.0 (2026-12-11)
 
 Fixes from a review of 3.1, in [`sharedflow-v3/`](sharedflow-v3/). Every change, by finding: [MIGRATION.md, v3.1 to v3.2](sharedflow-v3/MIGRATION.md#v31-to-v32).

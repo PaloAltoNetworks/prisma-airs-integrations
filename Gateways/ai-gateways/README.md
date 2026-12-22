@@ -16,4 +16,4 @@ The contents of this repository are community examples and reference implementat
 
 The top-level folders (`Kong/`, `LiteLLM/`, `TrueFoundry/`) remain the source of truth for now; `kong/`, `litellm/` and `truefoundry/` here are copies of them. `databricks/` and `mulesoft/` live only here.
 
-Elsewhere in this repository, the main README lists this AI gateway integration: [Bifrost](../../Bifrost/).
+Elsewhere in this repository: [Bifrost](../../Bifrost/), and IBM's MCP gateway, [ContextForge](../api-gateways/ibm/contextforge/), beside the other IBM gateways.

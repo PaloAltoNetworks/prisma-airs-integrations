@@ -1,0 +1,16 @@
+kind: Throw
+apiVersion: api.ibm.com/v1
+metadata:
+  name: prisma-airs-backstop
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  error:
+    CustomError:
+      status: 503
+      messageType: plain
+      message: "{\"error\":{\"message\":\"Prisma AIRS could not complete its check, so this was not passed on.\",\"type\":\"prisma_airs_unavailable\",\"code\":\"prisma_airs_unavailable\"}}"

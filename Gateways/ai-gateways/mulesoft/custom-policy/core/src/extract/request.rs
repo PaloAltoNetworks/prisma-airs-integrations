@@ -12,12 +12,14 @@
 //! - over the limit, the newest text is kept: it is the part that must not be cut.
 //!
 //! A tool call the model made earlier (`tool_calls`, `tool_use`, `functionCall`) is assistant text, written as
-//! `tool <name>: <arguments>`. A tool result is a tool turn in every format.
+//! `tool <name>: <arguments>`, and so is its earlier reasoning. A tool result is a tool turn in every format.
 
 use serde_json::{Map, Value};
 
+use super::response::chat_calls;
 use super::{
-    assemble_newest, base64_text, is_text_mime, without_binary, without_payload, ExtractError, Extracted, Piece,
+    assemble_newest, base64_text, is_text_mime, reasoning, without_binary, without_payload, ExtractError, Extracted,
+    Piece,
 };
 use crate::format::Format;
 use crate::settings::{Role, RoleSet};
@@ -43,7 +45,7 @@ struct Turn {
 
 impl Turn {
     fn has_content(&self) -> bool {
-        self.pieces.iter().any(|p| !p.text.trim().is_empty())
+        self.pieces.iter().any(|p| !p.is_blank())
     }
 }
 
@@ -66,22 +68,27 @@ impl Turns {
     }
 
     fn text(&mut self, role: Role, text: &str, pointer: Option<String>) {
-        self.current(role).pieces.push(Piece { text: text.to_string(), pointer });
+        self.current(role).pieces.push(Piece::new(text, pointer));
+    }
+
+    /// What the model thought: never rewritten, and no hindrance to a mask in the texts around it.
+    fn thought(&mut self, text: &str) {
+        self.current(Role::Assistant).pieces.push(Piece::beside(text));
     }
 
     /// A part that is not text: scanned as its JSON, without its binary payload.
     fn other(&mut self, role: Role, value: &Value) {
-        self.current(role).pieces.push(Piece { text: without_binary(value), pointer: None });
+        self.current(role).pieces.push(Piece::new(without_binary(value), None));
     }
 
     /// A provider's content part that is not text, its inline payload read as the bytes it declares: a file that is
     /// text is scanned as that text, and audio or an image is left out.
     fn payload(&mut self, role: Role, part: &Value) {
-        self.current(role).pieces.push(Piece { text: without_payload(part), pointer: None });
+        self.current(role).pieces.push(Piece::new(without_payload(part), None));
     }
 
     fn tool_call(&mut self, name: &str, arguments: &str) {
-        self.text(Role::Assistant, &format!("tool {name}: {arguments}"), None);
+        self.current(Role::Assistant).pieces.push(Piece::tool_call(name, arguments));
     }
 
     fn end_message(&mut self) {
@@ -159,10 +166,11 @@ fn openai_chat(obj: &Obj) -> Result<Turns, ExtractError> {
             Some(_) => return Err(unreadable(format!("messages/{i}/content is neither text nor a list of parts"))),
         }
         if role == Role::Assistant {
-            for call in m.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
-                let function = call.get("function").and_then(Value::as_object);
-                let name = function.and_then(|f| str_field(f, "name")).unwrap_or("unknown");
-                turns.tool_call(name, &arguments(function.and_then(|f| f.get("arguments"))));
+            for text in reasoning(m) {
+                turns.thought(&text);
+            }
+            for (name, given) in chat_calls(m.get("tool_calls")) {
+                turns.tool_call(name, &given);
             }
             if let Some(call) = m.get("function_call").and_then(Value::as_object) {
                 turns.tool_call(str_field(call, "name").unwrap_or("unknown"), &arguments(call.get("arguments")));
@@ -243,6 +251,11 @@ fn responses_item(turns: &mut Turns, item: &Value, i: usize) -> Result<(), Extra
             for summary in obj.get("summary").and_then(Value::as_array).into_iter().flatten() {
                 if let Some(text) = summary.get("text").and_then(Value::as_str) {
                     turns.text(Role::Assistant, text, None);
+                }
+            }
+            for part in obj.get("content").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(text) = part.get("text").and_then(Value::as_str) {
+                    turns.thought(text);
                 }
             }
         }

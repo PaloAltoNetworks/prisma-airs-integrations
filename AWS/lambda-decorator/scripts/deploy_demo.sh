@@ -3,28 +3,31 @@
 # Deploy a REAL demo: the decorated Bedrock example as a Lambda function,
 # then invoke it once cleanly and once with an injection prompt.
 #
-# Everything this script creates is prefixed "airsaws-" and is removed by
-# teardown_demo.sh. It creates two resources directly, and Lambda creates a
-# third on first invoke:
-#     - IAM role      airsaws-decorator-demo-role
-#     - Lambda        airsaws-decorator-demo
-#     - Log group     /aws/lambda/airsaws-decorator-demo   (implicit)
+# Everything this script creates starts with NAME_PREFIX (default "prisma-airs")
+# and is removed by teardown_demo.sh. It creates two resources directly, and
+# Lambda creates a third on first invoke:
+#     - IAM role      <prefix>-decorator-demo-role
+#     - Lambda        <prefix>-decorator-demo
+#     - Log group     /aws/lambda/<prefix>-decorator-demo   (implicit)
 # It never modifies any existing resource. No function URL and no API Gateway
 # are created -- the demo drives the function with direct "aws lambda invoke".
 #
-# Requires: AWS CLI v2 with credentials, PRISMA_AIRS_API_KEY, PRISMA_AIRS_PROFILE_NAME.
+# Requires: AWS CLI v2 with credentials, PRISMA_AIRS_API_KEY, PRISMA_AIRS_PROFILE_NAME,
+# BEDROCK_MODEL_ID.
 # Note: the demo passes AIRS credentials as Lambda environment variables for
 # simplicity; anyone with lambda:GetFunctionConfiguration can read those. For
 # production use AWS Secrets Manager (see the README).
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
-FN="airsaws-decorator-demo"
-ROLE="airsaws-decorator-demo-role"
+PREFIX="${NAME_PREFIX:-prisma-airs}"
+FN="${PREFIX}-decorator-demo"
+ROLE="${PREFIX}-decorator-demo-role"
 RUNTIME="python3.12"
 
 : "${PRISMA_AIRS_API_KEY:?set PRISMA_AIRS_API_KEY first (see examples/env.example)}"
 : "${PRISMA_AIRS_PROFILE_NAME:?set PRISMA_AIRS_PROFILE_NAME first}"
+: "${BEDROCK_MODEL_ID:?set BEDROCK_MODEL_ID first (the Bedrock model id or inference profile the example calls)}"
 
 case "$(aws --version 2>&1)" in
   aws-cli/2*) ;;
@@ -49,7 +52,7 @@ fi
 # Idempotent; run every time so an interrupted first run cannot leave the role bare.
 aws iam attach-role-policy --role-name "$ROLE" \
   --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-aws iam put-role-policy --role-name "$ROLE" --policy-name airsaws-bedrock-invoke \
+aws iam put-role-policy --role-name "$ROLE" --policy-name "${PREFIX}-bedrock-invoke" \
   --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Resource":"*"}]}'
 ROLE_ARN="$(aws iam get-role --role-name "$ROLE" --query Role.Arn --output text)"
 
@@ -62,7 +65,7 @@ print(json.dumps({"Variables": {
     "PRISMA_AIRS_API_KEY": os.environ["PRISMA_AIRS_API_KEY"],
     "PRISMA_AIRS_PROFILE_NAME": os.environ["PRISMA_AIRS_PROFILE_NAME"],
     **({"PRISMA_AIRS_URL": os.environ["PRISMA_AIRS_URL"]} if os.environ.get("PRISMA_AIRS_URL") else {}),
-    **({"BEDROCK_MODEL_ID": os.environ["BEDROCK_MODEL_ID"]} if os.environ.get("BEDROCK_MODEL_ID") else {}),
+    "BEDROCK_MODEL_ID": os.environ["BEDROCK_MODEL_ID"],
 }}))
 PY
 if aws lambda get-function --function-name "$FN" --region "$REGION" >/dev/null 2>&1; then

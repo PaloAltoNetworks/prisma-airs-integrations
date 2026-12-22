@@ -21,6 +21,7 @@ local floor, sort, tconcat = math.floor, table.sort, table.concat
 -- - string.lower is Unicode-aware there (and rewrites bytes that are not UTF-8): lower() is ASCII only.
 -- - math.huge is the largest double there, not infinity: INF is 1/0.
 -- - gmatch panics there on some empty matches: split_commas splits on commas.
+-- - x = f(x) and g(x) leaves x as it was there when f(x) is nil: such a line ends in "or nil".
 -------------------------------------------------------------------------------------------------------------------
 local CONCAT_STEP = 1000
 local function concat(t, sep, i, j)
@@ -837,6 +838,7 @@ end
 -- and the scan body.
 -------------------------------------------------------------------------------------------------------------------
 M.MAX_BODY = 10485760                          -- bytes: a larger body is refused before it is parsed
+M.MAX_FIELD_BYTES = 2097152                    -- the most UTF-8 bytes that Prisma AIRS takes in one field
 M.APP_PREFIX = 'KrakenD-'                      -- app_name is KrakenD-<appName>, the <VENDOR>-<CUSTOMER_APP> form
 M.DEFAULT_USER = 'krakend'                     -- app_user without a usable x-user-id
 M.FORMAT = 'openai-chat'
@@ -1103,16 +1105,26 @@ local function json_text(v)
     return json.encode_text(fix(v, ''))
 end
 M.json_text = json_text
+-- Whether y, the member k of o, is an encrypted or signed value, which only its provider reads: a signature, or the data
+-- beside a type that says encrypted or redacted, as one long run of base64 characters. A sentence there is text.
+local function sealed(o, k, y)
+    if type(y) ~= 'string' or #y < 64 or (k ~= 'signature' and k ~= 'data') then return false end
+    local ty = k == 'signature' and 'encrypted' or rawget(o, 'type')
+    if type(ty) ~= 'string' or not (find(ty, 'encrypted', 1, true) or find(ty, 'redacted', 1, true)) then return false end
+    return not find(y, '[^%w+/_=%-]')
+end
 -- prefix .. json_text(v) for v that is not a string, or, when that is more than want characters, at least want of its
 -- first characters (of its last, with from_end). It is written piece by piece from that end and the rest is never
--- written: a number past 1e15 or under 1e-4 takes microseconds to write, and a body may hold MAX_VALUES of them.
-local function json_text_upto(v, prefix, want, from_end)
+-- written: a number past 1e15 or under 1e-4 takes microseconds to write, and a body may hold MAX_VALUES of them. said is
+-- for a model's reasoning: the texts of it read already, which go as a note, as encrypted values do.
+local function json_text_upto(v, prefix, want, from_end, said)
     local pieces, count = {}, 0
     local function put(s, n) pieces[#pieces + 1] = s; count = count + (n or #s) end
     local function walk(x, depth, key)
         if count >= want then return end
         local jt = type(x) == 'table' and x ~= NULL and jtype(x) or nil
         if jt == nil then                                               -- not a list or an object: written whole
+            if said and type(x) == 'string' and said[x] then x = '<text, read above>' end
             local s = encode(fix(x, key), depth, false)
             put(s, type(x) ~= 'number' and M.chars(s) or nil)
             return
@@ -1130,13 +1142,14 @@ local function json_text_upto(v, prefix, want, from_end)
                 walk(x[i], depth + 1, key)
             else
                 local k = keys[i]
-                local name = encode_string(tostring(k), false)
+                local y, name = rawget(x, k), encode_string(tostring(k), false)
+                if said and sealed(x, k, y) then y = '<encrypted, ' .. #y .. ' characters>' end
                 if from_end then
-                    walk(rawget(x, k), depth + 1, k)
+                    walk(y, depth + 1, k)
                     if count >= want then return end
                     put(':'); put(name, M.chars(name))
                 else
-                    put(name, M.chars(name)); put(':'); walk(rawget(x, k), depth + 1, k)
+                    put(name, M.chars(name)); put(':'); walk(y, depth + 1, k)
                 end
             end
         end
@@ -1152,17 +1165,253 @@ local function json_text_upto(v, prefix, want, from_end)
     return concat(pieces)
 end
 
+-- ---- escapes --------------------------------------------------------------------------------------------------------
+-- JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and
+-- \uXXXX and \/ go as the characters they stand for: the scan gets a text as the model reads it. A terminal's colour
+-- code, which ends in a letter too, is read in the same way.
+
+-- Whether what stands at byte i of s would run into the letter of an escape right before it: anything but white space, a
+-- quote or another escape, unless that one is a \uXXXX, which is read as its character.
+local function joins(s, i)
+    local c = byte(s, i)
+    if c == 92 then return byte(s, run_end(s, i, '[^\\]') + 1) == 117 end
+    return c ~= nil and c ~= 34 and c ~= 32 and (c < 9 or c > 13)
+end
+-- A terminal's colour code whose [ stands at byte i of s, behind its ESC: the byte of the letter it ends with, or nil.
+local function colour_end(s, i)
+    if byte(s, i) ~= 91 then return nil end
+    local e = run_end(s, i + 1, '[^%d;:?]') + 1
+    local c = byte(s, e)
+    return c and ((c >= 65 and c <= 90) or (c >= 97 and c <= 122)) and e or nil
+end
+-- The character of a \uXXXX escape (cp is its number, i the byte after it), and the byte after what was read. Half a pair
+-- takes its other half, which has backslashes of its own; alone it is U+FFFD.
+local function escaped(s, cp, i)
+    if cp >= 0xD800 and cp <= 0xDBFF then
+        local e = run_end(s, i, '[^\\]')
+        local lo = e >= i and byte(s, e + 1) == 117 and sub(s, e + 2, e + 5) or ''
+        lo = find(lo, '^[dD][c-fC-F]%x%x$') and tonumber(lo, 16) or nil
+        if lo then return utf8_char(0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)), e + 6 end
+    end
+    if cp >= 0xD800 and cp <= 0xDFFF then cp = 0xFFFD end
+    return utf8_char(cp), i
+end
+-- JSON text with every character that needs no escape as itself: a / for \/ and its character for \uXXXX, \" and \\ for a
+-- quote's and a backslash's. An ESC is \u001b, however it was written. It is still JSON.
+local function characters(s)
+    local i, from, out = find(s, '\\', 1, true), 1, {}
+    while i do
+        local c, after, upto, put = byte(s, i + 1), i + 2, i - 1, nil   -- upto: the last byte that stays; put: what follows it
+        if c == 47 then
+            put = '/'
+        elseif c == 117 then
+            local cp = tonumber(sub(s, i + 2, i + 5), 16)
+            after = i + 6
+            if cp == 27 then put = '\\u001b'
+            elseif cp >= 32 then
+                if cp == 34 or cp == 92 then upto = i end
+                put, after = escaped(s, cp, after)
+            end
+        end
+        if put then out[#out + 1] = sub(s, from, upto); out[#out + 1] = put; from = after end
+        i = find(s, '\\', after, true)
+    end
+    if from == 1 then return s end
+    out[#out + 1] = sub(s, from)
+    return concat(out)
+end
+-- Such a text with a space after \n, \r, \t, \b, \f and a control character's \u00XX where the next character would run into it. A
+-- colour code stays as it is: what stands around it is read once more without it. It is still JSON, and hardly longer.
+local function apart(s)
+    local i, from, out = find(s, '\\', 1, true), 1, {}
+    while i do
+        local c, after = byte(s, i + 1), i + 2
+        local parted = c ~= 34 and c ~= 92
+        if c == 117 then
+            after = i + 6
+            local code = sub(s, i + 2, i + 5) == '001b' and colour_end(s, after) or nil
+            if code then after, parted = code + 1, false end
+        end
+        if parted and joins(s, after) then
+            out[#out + 1] = sub(s, from, after - 1); out[#out + 1] = ' '; from = after
+        end
+        i = find(s, '\\', after, true)
+    end
+    if from == 1 then return s end
+    out[#out + 1] = sub(s, from)
+    return concat(out)
+end
+-- Whether all of s is JSON (a list, an object or a string), with an escape in it.
+local function json_with_escapes(s)
+    if not find(s, '\\', 1, true) then return false end
+    local c = byte(s, run_end(s, 1, '[^ \t\r\n]') + 1)
+    if c ~= 91 and c ~= 123 and c ~= 34 then return false end
+    local v, err = json.decode(s)
+    return v ~= nil or err == 'duplicate keys'
+end
+-- What stands around the escapes of any other text, with those escapes read, or nil when there are none to read: \uXXXX and
+-- \/; a break whose letter the next character would run into, however many backslashes stand before it (JSON in JSON); and a
+-- colour code, its ESC as it is or as \u001b, where something would run into it, or right behind a letter, a digit or another
+-- code that is read: it is taken out. AROUND characters on each side; places that meet are one, others are joined with a line
+-- break. deep: s is JSON whose own escapes are read, so only its colour codes and the escapes inside its texts count (two
+-- backslashes or more). shown: a masked copy of s, with as many characters: what is read is found in s and taken from there.
+-- One pass: every run of backslashes is walked twice at most, and no character is counted more than a few times.
+local AROUND = 256
+local BREAKS = { [110] = '\n', [114] = '\r', [116] = '\t', [98] = '\b', [102] = '\f' }
+local DIGIT, WORD = {}, { [95] = true }                                  -- by byte: a digit; a letter or _, of ASCII
+for c = 48, 57 do DIGIT[c] = true end
+for c = 65, 90 do WORD[c], WORD[c + 32] = true, true end
+-- The first byte of the AROUND characters before byte k of s. Each step takes as many bytes as characters are still wanted,
+-- which hold that many at most, and counts them.
+local function before(s, k)
+    local left = AROUND
+    while left > 0 and k > 1 do
+        local a = math.max(1, k - left)
+        left = left - M.chars(sub(s, a, k - 1))
+        k = a
+    end
+    return k
+end
+-- The byte behind the n characters of s that start at byte k.
+local function skip(s, k, n)
+    local size = #s
+    while n > 0 and k <= size do
+        local b = math.min(size, k + n - 1)
+        n = n - M.chars(sub(s, k, b))
+        k = b + 1
+    end
+    local c = byte(s, k)
+    while c and c >= 128 and c < 192 do k = k + 1; c = byte(s, k) end   -- the rest of the last character
+    return k
+end
+local function read_once(s, deep, shown)
+    local mark, code_mark, lead = deep and '\\\\' or '\\', deep and '\\u001b[' or '\27[', deep and 6 or 1
+    local slash, esc = find(s, mark, 1, true), find(s, code_mark, 1, true)
+    local out, last, tail, coded = {}, nil, nil, false                  -- the last byte of the last escape read, the last one put, whether it was a code
+    local at, there = 1, 1                                              -- the same place in s and in shown
+    -- Puts bytes a to b of s, or what they read as: read, or its characters as shown has them when it masks any of them.
+    local function put(a, b, read)
+        if b < a or read == '' then return end
+        local piece = read or sub(s, a, b)
+        tail = byte(piece, -1)
+        if shown then
+            there = skip(shown, there, M.chars(sub(s, at, a - 1)))
+            local stop = skip(shown, there, M.chars(sub(s, a, b)))
+            local as = sub(shown, there, stop - 1)
+            if not read then piece = as elseif as ~= sub(s, a, b) then piece = M.first_chars(as, M.chars(read)) end
+            at, there = b + 1, stop
+        end
+        out[#out + 1] = piece
+    end
+    local function meets(k)                                             -- whether the place before byte k meets the one behind last
+        local bytes = k - last - 1
+        return bytes <= 2 * AROUND or (bytes <= 8 * AROUND and M.chars(sub(s, last + 1, k - 1)) <= 2 * AROUND)
+    end
+    while slash or esc do
+        local i = slash and (not esc or slash < esc) and slash or esc
+        local e, after, read, code = i, i + 1, nil, nil                 -- e: the last of its backslashes
+        if i == esc then
+            code = colour_end(s, i + lead)
+            after = i + lead
+        else
+            e = run_end(s, i, '[^\\]')
+            local c = byte(s, e + 1)
+            after = e + 1
+            if c == 117 then
+                local hex = sub(s, e + 2, e + 5)
+                if find(hex, '^%x%x%x%x$') then
+                    local cp = tonumber(hex, 16)
+                    after = e + 6
+                    if cp == 27 then code = colour_end(s, after) end
+                    if not code or code - after > 41 then read, after = escaped(s, cp, after) end
+                end
+            elseif c == 47 then
+                read, after = '/', e + 2
+            elseif c and BREAKS[c] and joins(s, e + 2) then
+                read, after = BREAKS[c], e + 2
+            end
+        end
+        if code and code - after <= 41 then                             -- a longer one is none
+            after = code + 1
+            local prev, again = byte(s, i - 1), last == i - 1
+            if again then prev = tail end
+            local joined, following = joins(s, after), byte(s, after)
+            if joined or (again and coded) or WORD[prev] or DIGIT[prev] or (prev or 0) >= 128 then
+                -- It parts a word from what would run into it, and a number from a word; digits on both sides are one number.
+                read = joined and (WORD[prev] or (DIGIT[prev] and WORD[following])) and ' ' or ''
+            end
+        else
+            code = nil
+        end
+        if read then
+            -- 1, 2, 4 ... backslashes are one escape, written at some depth of JSON in JSON; of any other number, one is the
+            -- text's own.
+            local run = e - i + 1
+            while run % 2 == 0 do run = run / 2 end
+            if run > 1 then read = '\\' .. read end
+            if last and meets(i) then
+                put(last + 1, i - 1)
+            else
+                if last then put(last + 1, skip(s, last + 1, AROUND) - 1); out[#out + 1] = '\n' end
+                put(before(s, i), i - 1)
+            end
+            put(i, after - 1, read)
+            last, coded = after - 1, code ~= nil
+        end
+        if slash and slash < after then slash = find(s, mark, after, true) end
+        if esc and esc < after then esc = find(s, code_mark, after, true) end
+    end
+    if not last then return nil end
+    put(last + 1, skip(s, last + 1, AROUND) - 1)
+    return concat(out)
+end
+-- The same, and since a backslash can be written as an escape itself, what came out is read once more, four times at most.
+local function reread(s, deep, shown)
+    local out, r = {}, nil
+    repeat
+        local first = deep and #out == 0
+        r = read_once(s, first, shown)
+        out[#out + 1] = r
+        if shown then s, shown = read_once(s, first), r else s = r end
+    until not r or #out == 4
+    return #out > 0 and concat(out, '\n') or nil
+end
+-- Whether every character of got is the one of sent, or the one of again, at that place: three texts with as many characters.
+local function same(got, sent, again)
+    local a, b, c, step = 1, 1, 1, AROUND
+    while a <= #got do
+        local i, j, k = skip(got, a, step), skip(sent, b, step), skip(again, c, step)
+        local x = sub(got, a, i - 1)
+        if x == sub(sent, b, j - 1) or x == sub(again, c, k - 1) then
+            a, b, c, step = i, j, k, math.min(AROUND, step * 2)
+        elseif step > 1 then
+            step = step / 2
+        else
+            return false
+        end
+    end
+    return true
+end
+
 -- ---- segments: one piece of text to scan; `holder` and `key` say where it sits when the text is one whole string
 -- field (the object or array that holds it, and its name or index), so it can be masked (json.span finds its bytes).
--- Synthesized text (tool calls, JSON renderings) has no holder and is never rewritten.
-local function seg(out, text, role, holder, key)
+-- Synthesized text (tool calls, JSON renderings) has no holder and is never rewritten. prefix: what the guard put before it.
+local function seg(out, text, role, holder, key, prefix)
     if type(text) ~= 'string' or not find(text, '%S') then return end
-    out[#out + 1] = { text = text, role = role, holder = holder, key = key, maskable = holder ~= nil }
+    out[#out + 1] = { text = text, role = role, holder = holder, key = key, maskable = holder ~= nil, prefix = prefix or '' }
 end
 -- A value's JSON text (after prefix) as a segment: written when the leg's text is put together (assemble), and only as
 -- far as the scan reads it.
-local function seg_json(out, v, role, prefix)
-    out[#out + 1] = { lazy = true, value = v, prefix = prefix or '', role = role, maskable = false }
+local function seg_json(out, v, role, prefix, said)
+    out[#out + 1] = { lazy = true, value = v, prefix = prefix or '', role = role, maskable = false, said = said }
+end
+-- A segment's text as the scan gets it, and what reading its escapes adds, or nil. JSON as a whole that is never rewritten has
+-- its own escapes read in place; any other text goes as it was sent.
+local function as_read(s)
+    local body = s.prefix ~= '' and sub(s.text, #s.prefix + 1) or s.text
+    if s.maskable or not (s.lazy or json_with_escapes(body)) then return s.text, reread(s.text) end
+    local shown = s.prefix .. apart(characters(body))
+    return shown, reread(shown, not find(s.prefix, '[\\\27]'))
 end
 local function truthy(v) return v ~= nil and v ~= NULL and v ~= false and v ~= '' and v ~= 0 end
 -- A value as JavaScript's String() writes it, for a tool name or a part's value that is not a string: a list as its
@@ -1228,7 +1477,7 @@ end
 -- A tool call as a segment, 'tool <name>: <arguments>': arguments that are not a string as their JSON.
 local function tool_call(out, name, args)
     local head = 'tool ' .. (truthy(name) and js_string(name) or 'unknown') .. ': '
-    if type(args) == 'string' or args == nil then seg(out, head .. (args or ''), 'assistant') else seg_json(out, args, 'assistant', head) end
+    if type(args) == 'string' or args == nil then seg(out, head .. (args or ''), 'assistant', nil, nil, head) else seg_json(out, args, 'assistant', head) end
 end
 local function tool_calls(m, out)
     local tcs = get(m, 'tool_calls')
@@ -1245,6 +1494,20 @@ local function tool_calls(m, out)
     end
     local fc = get(m, 'function_call')
     if truthy(fc) then tool_call(out, is_obj(fc) and get(fc, 'name') or nil, is_obj(fc) and get(fc, 'arguments') or nil) end
+end
+-- What a model says it thought, under the names that APIs and gateways use: as it is, or its JSON when it is no text. Never
+-- rewritten. Gateways send one text under several names: it is read once (said).
+local function thoughts(m, out)
+    local said = {}
+    for _, k in ipairs({ 'reasoning_content', 'reasoning', 'reasoning_details', 'thinking_blocks' }) do
+        local v = get(m, k)
+        if type(v) == 'string' then
+            if not said[v] then seg(out, v, 'assistant') end
+            said[v] = find(v, '%S') ~= nil                              -- seg leaves a blank text out
+        elseif type(v) == 'table' and v ~= NULL and next(v) ~= nil then
+            seg_json(out, v, 'assistant', nil, said)
+        end
+    end
 end
 local function role_of(r)
     if r == 'system' or r == 'developer' then return 'system' end
@@ -1294,7 +1557,8 @@ local function by_reference(p)
 end
 -- What the model reads that Prisma AIRS can't, kept in refs.why (the first one met), on the request leg: a document by
 -- reference, unless allowDocumentReferences (refs.allow), and a part with no type, whatever the settings. Either part is
--- still read, as its JSON, for monitor mode, which scans the rest; read_request refuses the leg otherwise.
+-- still read, as its JSON, for monitor mode, which scans the rest; read_request refuses the leg otherwise. refs.assistant:
+-- whether assistant turns are scanned.
 local function hold(refs, why) if not refs.why then refs.why = why end end
 -- c is the content; holder and key say where it sits (the message, 'content'); refs as above, nil on the reply leg.
 local function content_of(c, role, holder, key, out, refs)
@@ -1343,6 +1607,7 @@ local function chat_request(b, refs)
         if e then return nil, e end
         if role == 'assistant' then
             seg(out, get(m, 'refusal'), 'assistant', m, 'refusal')
+            if refs.assistant then thoughts(m, out) end
             tool_calls(m, out)
         end
     end
@@ -1362,8 +1627,7 @@ local function chat_reply(b)
             local e = content_of(get(m, 'content'), 'assistant', m, 'content', out)
             if e then return nil, e end
             seg(out, get(m, 'refusal'), 'assistant', m, 'refusal')
-            seg(out, get(m, 'reasoning_content'), 'assistant')
-            seg(out, get(m, 'reasoning'), 'assistant')
+            thoughts(m, out)
             local au = get(m, 'audio')                              -- an audio reply's text: never rewritten
             if is_obj(au) then seg(out, get(au, 'transcript'), 'assistant') end
             local an = get(m, 'annotations')                        -- cited URLs
@@ -1382,8 +1646,11 @@ end
 
 -- Segments joined with "\n", with where each one sits (in characters), for exact masking. A segment's JSON is written
 -- here, starting from the end of the text the leg keeps (newest: a prompt keeps its newest part, a reply its first), and
--- only until that text is past max characters, when the leg is refused or cut to max characters either way. used counts
--- the text so far and a "\n" after it; a segment's JSON met once the text so far is past max is left out.
+-- only until that text is past max characters, when the leg is refused or cut to max characters either way (over). used
+-- counts the text so far and a "\n" after it; a segment's JSON met once the text so far is past max is left out.
+-- Within max, each text is followed by what reread makes of its escapes (from: the place in the map of the text it was made
+-- of). max counts the texts as they were sent, not what reading them adds, unless that takes them past the bytes that Prisma
+-- AIRS takes: then the leg is over the limit too.
 local function wanted(s, roles)
     if s.role == 'user' or s.role == 'tool' then return true end
     for _, r in ipairs(roles) do if r == s.role then return true end end
@@ -1394,21 +1661,33 @@ local function assemble(segs, all, roles, max, newest)
     for j = 1, n do
         local s = segs[newest and n + 1 - j or j]
         if all or wanted(s, roles) then
-            if s.lazy then s.text = used <= max + 1 and json_text_upto(s.value, s.prefix, math.max(1, max + 1 - used), newest) or '' end
+            if s.lazy then s.text = used <= max + 1 and json_text_upto(s.value, s.prefix, math.max(1, max + 1 - used), newest, s.said) or '' end
             if used <= max + 1 then used = used + M.chars(s.text) + 1 end
         end
     end
-    local text, map, pos = {}, {}, 0
+    -- own: the texts without what reading them adds; bytes: theirs, with the line breaks between them
+    local over, text, map, pos, own, bytes = used > max + 1, {}, {}, 0, {}, -1
+    local function add(piece, s, from)
+        local len, maskable = M.chars(piece), s.maskable and not from
+        map[#map + 1] = { holder = s.holder, key = s.key, start = pos, len = len, maskable = maskable,
+                          orig = (not maskable) and piece or nil, from = from }
+        text[#text + 1] = piece
+        pos = pos + len + 1
+    end
     for _, s in ipairs(segs) do
         if (all or wanted(s, roles)) and s.text ~= '' then
-            local len = M.chars(s.text)
-            map[#map + 1] = { holder = s.holder, key = s.key, start = pos, len = len, maskable = s.maskable,
-                              orig = (not s.maskable) and s.text or nil }
-            text[#text + 1] = s.text
-            pos = pos + len + 1
+            own[#own + 1] = s.text
+            bytes = bytes + #s.text + 1
+            if not over then
+                local shown, more = as_read(s)
+                add(shown, s)
+                if more then add(more, s, #map) end
+            end
         end
     end
-    return { text = concat(text, '\n'), map = map }
+    text = concat(text, '\n')
+    if over or (#text > M.MAX_FIELD_BYTES and bytes <= M.MAX_FIELD_BYTES) then return { text = concat(own, '\n'), over = true } end
+    return { text = text, map = map }
 end
 
 -- ---- one leg's plan ------------------------------------------------------------------------------------------------
@@ -1528,24 +1807,39 @@ local function add_read_note(p, note)
     p.note = p.note ~= '' and (p.note .. '; ' .. note) or note
     p.readNote = p.readNote ~= '' and (p.readNote .. '; ' .. note) or note
 end
--- One scan: the size limit counts the whole text this leg scans; the reply's prompt context is cut to the same number.
+-- At most max bytes of s, its first or its newest, in whole characters.
+local function cut_bytes(s, max, newest)
+    if #s <= max then return s end
+    local k = newest and #s - max + 1 or max + 1                        -- the first byte that stays, or the first that goes
+    local c = byte(s, k)
+    while c and c >= 128 and c < 192 do k = newest and k + 1 or k - 1; c = byte(s, k) end
+    return newest and sub(s, k) or sub(s, 1, k - 1)
+end
+-- One scan: the size limit counts the whole text this leg scans, as it was sent (assemble); the reply's prompt context is
+-- cut to the same number.
 local function finish(p, cfg, prompt, response, fixed)
     local max, req = cfg.maxScanChars, p.leg == 'request'
     local scanned = req and prompt or response
-    local n = M.chars(scanned.text)
-    if n > max then
+    if scanned.over then
         if cfg.truncFailClosed then
             return gap(p, cfg, 'This ' .. (req and 'request is' or 'response is') .. ' larger than Prisma AIRS is set to inspect, so it was ' ..
                        (req and 'not forwarded.' or 'withheld.'))
         end
-        -- A prompt keeps its newest part, a reply its first; the rest passes unscanned, and nothing is masked.
-        scanned.text = req and M.sub(scanned.text, n - max + 1) or M.sub(scanned.text, 1, max)
-        scanned.map = {}
+        -- A prompt keeps its newest part, a reply its first, and the escapes in that part are read; the rest passes unscanned,
+        -- and nothing is masked. n: the characters kept of the text as it was sent.
+        local kept = req and M.sub(scanned.text, -max) or M.sub(scanned.text, 1, max)
+        local more, n = reread(kept), M.chars(kept)
+        if more then
+            local both = kept .. '\n' .. more
+            kept = cut_bytes(both, M.MAX_FIELD_BYTES, req)
+            n = req and math.max(0, n - M.chars(both) + M.chars(kept)) or math.min(n, M.chars(kept))
+        end
+        scanned.text, scanned.map = kept, {}
         p.readGap = 'cut'
-        p.note = 'scanned ' .. (req and 'the newest ' or 'the first ') .. max .. ' characters'
+        p.note = 'scanned ' .. (req and 'the newest ' or 'the first ') .. n .. ' characters'
         p.readNote = p.note
     end
-    if M.chars(prompt.text) > max then prompt.text = M.sub(prompt.text, -max) end
+    if not req and M.chars(prompt.text) > max then prompt.text = M.sub(prompt.text, -max) end
     if scanned.text == '' then
         if req then return gap(p, cfg, 'Prisma AIRS found nothing it could inspect in this request, so it was not forwarded.') end
         p.route = 'pass'; p.note = 'an empty reply passes'
@@ -1653,7 +1947,7 @@ function M.read_request(raw, h, cfg)
         return gap(p, cfg, "Prisma AIRS can't inspect a streamed response on this gateway, so this request (it asks for one) was not forwarded.")
     end
     p.body, p.spans = body, spans
-    local refs, segs, unreadable = { allow = cfg.allowDocRefs }, nil, nil
+    local refs, segs, unreadable = { allow = cfg.allowDocRefs, assistant = wanted({ role = 'assistant' }, cfg.scanRoles) }, nil, nil
     if case_name then unreadable = case_reason(case_name) else segs, unreadable = read_with(chat_request, body, refs) end
     -- A part the model reads that Prisma AIRS can't (refs.why) refuses the leg whatever onScanError or failOpen say, before
     -- any other reason the reader met past it. Monitor mode, which never blocks, scans the rest, the part as its JSON, and
@@ -1865,7 +2159,8 @@ end
 -- ---- masking: exact write-back or nothing ---------------------------------------------------------------------------
 -- The masked copy has the scanned text's length in characters, with every "\n" separator in place; each segment gets its
 -- own stretch, written over the bytes of the string token it came from. Text that is never rewritten must come back
--- untouched. Every byte outside those tokens stays as the client or the model sent it.
+-- untouched, and what reading a text's escapes added must be masked only where that text is. Every byte outside those tokens
+-- stays as the client or the model sent it, and so does a text with nothing masked in it.
 local function write_back(p, masked)
     local sg = p.segments or { map = {} }
     if type(masked) ~= 'string' or not sg.map or #sg.map == 0 or sg.cut or sg.fixed or p.noRaw or not p.spans then return nil end
@@ -1886,12 +2181,16 @@ local function write_back(p, masked)
     for i, m in ipairs(sg.map) do
         if i < #sg.map and chars_at(m.start + m.len, 1) ~= '\n' then return nil end
         local stretch = chars_at(m.start, m.len)
+        local src = m.from and sg.map[m.from]
         if not m.maskable then
-            if stretch ~= m.orig then return nil end
+            if stretch ~= m.orig then
+                local again = src and src.maskable and reread(rawget(src.holder, src.key), false, chars_at(src.start, src.len)) or nil
+                if not again or not same(stretch, m.orig, again) then return nil end
+            end
         else
             local span = json.span(p.spans, m.holder, m.key)
             if not span then return nil end
-            cuts[#cuts + 1] = { first = span[1], last = span[2], text = stretch }
+            if stretch ~= rawget(m.holder, m.key) then cuts[#cuts + 1] = { first = span[1], last = span[2], text = stretch } end
         end
     end
     sort(cuts, function(a, b) return a.first < b.first end)

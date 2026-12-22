@@ -4,7 +4,7 @@ Prisma AIRS scanning for AI traffic through Apigee X: LLM APIs (Gemini and Claud
 
 | Version | Folder | Status | Use it for |
 |---|---|---|---|
-| v3.2 | [`sharedflow-v3/`](sharedflow-v3/) | Current: gets every change | New deployments. The `PANW-AIRS` SharedFlow, called by FlowCallout from any proxy or from the environment's flow hooks, with a deploy script, two example proxies and an offline unit suite |
+| v3.2.1 | [`sharedflow-v3/`](sharedflow-v3/) | Current: gets every change | New deployments. The `PANW-AIRS` SharedFlow, called by FlowCallout from any proxy or from the environment's flow hooks, with a deploy script, two example proxies and an offline unit suite |
 | V2 | [`sharedflow/`](sharedflow/) | Frozen: no more code changes, not even security fixes | Existing V2 deployments, until they move to v3. Its docs now say where its code differs from what they claimed. It shows the Prisma AIRS key in Apigee's Debug view: [what to do](#v2-and-v1-the-prisma-airs-key-in-apigee-debug-a25) |
 
 - **Start here:** [sharedflow-v3/README.md](sharedflow-v3/README.md).

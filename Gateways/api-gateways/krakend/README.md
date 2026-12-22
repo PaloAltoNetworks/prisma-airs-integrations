@@ -18,8 +18,14 @@ The contents of this repository are community examples and reference implementat
 | Prompt | Yes | Before the model is called: user turns and tool results, plus system and assistant turns if `scanMessageRoles` lists them. A flagged prompt never reaches the model. |
 | Response | Yes | The model's answer, with the prompt as context, before it reaches the client. A flagged answer is replaced by a refusal. |
 | Streaming | No | A request that asks for a stream is refused before the scan and the model: KrakenD's Lua sees a streamed answer only after the model has sent all of it, too late to inspect. With `onScanError: allow`, the prompt is scanned and the stream passes unscanned. |
-| Pre-tool call | Yes | Tool calls in the model's answer are scanned with it, before the client gets them to run (tested offline). |
-| Post-tool call | Yes | Tool results the client sends back are scanned with the next prompt (tested offline). |
+| Pre-tool call | Yes | Tool calls in the model's answer are scanned with it, before the client gets them to run (tested live). |
+| Post-tool call | Yes | Tool results the client sends back are scanned with the next prompt (tested live). |
+
+JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and
+`\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it. A text with many
+escapes makes a longer scan, usually up to about twice as long. The model's reasoning (`reasoning_content`, `reasoning`,
+`reasoning_details`, `thinking_blocks`) is scanned with its answer, and with assistant turns when `scanMessageRoles`
+lists them; it counts toward `maxScanChars`.
 
 ## How it works
 
@@ -165,12 +171,13 @@ naming the setting. A name the guard doesn't know is ignored, and `check_config.
   - 100,000 small JSON values 0.3 s and 170 MB.
 
   So put a body-size limit in front of KrakenD (see "Prerequisites").
-- **Every guarded request loads the guard** (about 2,000 lines of Lua) into a new Lua VM. It is part of the overhead
+- **Every guarded request loads the guard** (about 2,600 lines of Lua) into a new Lua VM. It is part of the overhead
   measured under "Validation".
 
 ## Validation
 
-The live tests ran on 1 December 2026:
+The live tests ran on 1 December 2026, and again on 17 December 2026 on these files, except the three rows marked
+"1 December". The setup was the same both times:
 - KrakenD CE 3.0.6 on macOS (Apple silicon, Homebrew), on 127.0.0.1;
 - configured from this folder's template (lab copies of the settings, and two lab-only endpoints, named below);
 - Prisma AIRS on the US endpoint, with a profile that blocks and masks sensitive data;
@@ -182,6 +189,9 @@ The live tests ran on 1 December 2026:
 | Test card in the prompt | Refused; the model was not called (no answer step) |
 | The model writes the card (the prompt spells it in words) | The answer refused, `x-airs-blocked: true` |
 | `applyDlpMasking` | The masked prompt reached the model. On a lab-only echo backend, the bytes that arrived held the masked text and no card. The model's card in its answer reached the client masked |
+| Test card in a tool result, right after a line break in its JSON (17 December) | Refused; the model was not called. A tool result of several lines without a card went through |
+| The model's own tool call with the card on a line of its own in the arguments, played back by a lab-only backend (17 December) | Refused, `x-airs-blocked: true`. A harmless tool call of several lines went through, its arguments as the model wrote them |
+| `applyDlpMasking` on a text with a Windows path and other escapes (17 December) | The card masked in place. Every other byte reached the lab-only backend as it was sent |
 | Card in the prompt with injection-style wording, masking on | Refused, not masked: masking never hides another detection |
 | `enforcementMode: monitor` | The card passed; the log says it would have blocked |
 | AIRS unreachable (dead proxy) | Refused; with `failOpen` the call went through, logged as failed open |
@@ -189,14 +199,14 @@ The live tests ran on 1 December 2026:
 | Body that is not JSON | Refused; with `onScanError: allow` it went through unscanned |
 | `stream: true` | Refused as an event stream; the model was not called |
 | Misspelt namespace | `check_config.py` and `krakend check --lint` both fail it. Started anyway, KrakenD served the card unguarded |
-| A guard with an `md5` key | `check_config.py` fails it. Started anyway with a checksum that doesn't match its file, KrakenD served the card unguarded |
-| A scan the endpoint timeout cuts short, `failOpen` on (a local stand-in for AIRS answering after 20 s; endpoint timeout 10 s) | Refused; the model's answer withheld |
-| 600 calls at once | Every guard log line whole (600 of 600) |
+| A guard with an `md5` key (1 December) | `check_config.py` fails it. Started anyway with a checksum that doesn't match its file, KrakenD served the card unguarded |
+| A scan the endpoint timeout cuts short, `failOpen` on (1 December; a local stand-in for AIRS answering after 20 s; endpoint timeout 10 s) | Refused; the model's answer withheld |
+| 600 calls at once (1 December) | Every guard log line whole (600 of 600) |
 | Missing Lua source | Every call refused (500) |
 | Logs | No card, key or profile name in KrakenD's log |
-| Latency, 10 calls each (median, p90) | Guarded 1.49 s, 1.72 s. A lab-only unguarded twin endpoint: 0.74 s, 0.75 s. The two AIRS scans: 0.66 s, 0.70 s per call |
+| Latency on 17 December, 10 calls each (median, p90) | Guarded 1.35 s, 1.39 s. A lab-only unguarded twin endpoint: 0.65 s, 0.75 s. The two AIRS scans: 0.65 s, 0.68 s per call |
 
-Offline, the 135 Lua tests pass on gopher-lua v1.1.1 (KrakenD 3.0.6's Lua engine) and on LuaJIT, and the 20 Python
+Offline, the 155 Lua tests pass on gopher-lua v1.1.1 (KrakenD 3.0.6's Lua engine) and on LuaJIT, and the 20 Python
 tests pass.
 
 ## Logs

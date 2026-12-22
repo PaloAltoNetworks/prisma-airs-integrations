@@ -1,0 +1,99 @@
+<datapower-configuration version="3"><export-details><description>Exported Configuration</description><user>admin</user><domain>apiconnect</domain><comment>prisma-airs 1.0.0: Prisma AIRS user-defined policy for the DataPower API Gateway</comment><product-id>software</product-id><product>IDG</product><display-product>IDG</display-product><model>IBM DataPower Gateway</model><display-model>IBM DataPower Gateway</display-model><device-name>datapower</device-name><serial-number>0000001</serial-number><firmware-version>IDG.11.0.0.2sr2</firmware-version><display-firmware-version>IDG.11.0.0.2sr2</display-firmware-version><firmware-build>390122sr2</firmware-build><delivery-type>LTS</delivery-type><firmware-timestamp>2026/08/24 12:07:30</firmware-timestamp><current-date>2026-11-17</current-date><current-time>05:31:40 EST</current-time><reset-date>2026-11-16</reset-date><reset-time>17:26:41 EST</reset-time><login-message/><custom-ui-file/></export-details><configuration domain="apiconnect"><AssemblyActionGatewayScript name="prisma-airs_1.0.0_gatewayscript_0" xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:dp="http://www.datapower.com/schemas/management">
+<mAdminState>enabled</mAdminState>
+<Title>Prisma AIRS</Title>
+<ActionDebug persisted="false">off</ActionDebug>
+<Source>local:///policy/prisma-airs/airs-apic.js</Source>
+<ParseSettingsReference>
+<URL/>
+<Literal/>
+<Default/></ParseSettingsReference></AssemblyActionGatewayScript><APIRule name="prisma-airs_1.0.0_main" xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:dp="http://www.datapower.com/schemas/management">
+<mAdminState>enabled</mAdminState>
+<DynamicActionsMode>off</DynamicActionsMode>
+<Actions class="AssemblyActionGatewayScript">prisma-airs_1.0.0_gatewayscript_0</Actions></APIRule><Assembly name="prisma-airs_1.0.0" xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:dp="http://www.datapower.com/schemas/management">
+<mAdminState>enabled</mAdminState>
+<Rule class="APIRule">prisma-airs_1.0.0_main</Rule></Assembly><AssemblyFunction name="prisma-airs_1.0.0" xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:dp="http://www.datapower.com/schemas/management">
+<mAdminState>enabled</mAdminState>
+<Title>Prisma AIRS</Title>
+<Description>Scans prompts and replies with Palo Alto Networks Prisma AIRS</Description>
+<Scope>all</Scope>
+<Parameter>
+<Name>leg</Name>
+<Label>Leg</Label>
+<Description>Required: request (a step before the invoke) or response (a step after it)</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>apiKey</Name>
+<Label>Prisma AIRS API key</Label>
+<Description>The key, typically $(a catalog property); blank: the API property named in keyProperty</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>keyProperty</Name>
+<Label>Key property</Label>
+<Description>The API property that holds the key when apiKey is blank</Description>
+<Schema/>
+<Value>prisma-airs-api-key</Value>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>tlsClientProfile</Name>
+<Label>TLS client profile</Label>
+<Description>The TLS client profile for Prisma AIRS (its name on the gateway)</Description>
+<Schema/>
+<Value>airs-tls</Value>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>currentProfile</Name>
+<Label>Prisma AIRS profile</Label>
+<Description>The AI security profile (name or id); blank: the settings file</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>enforcementMode</Name>
+<Label>Enforcement mode</Label>
+<Description>enforce or monitor; blank: the settings file</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>apiFormat</Name>
+<Label>API format</Label>
+<Description>Blank: from the path; mcp for an MCP server</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>allowDocumentReferences</Name>
+<Label>Allow documents by reference</Label>
+<Description>true or false (a document or file given by reference: a Converse document, video or audio in S3, a file id, a URL, Gemini cached content; an image in S3 is not one); blank: the settings file</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>applyDlpMasking</Name>
+<Label>Mask instead of block</Label>
+<Description>true or false; blank: the settings file</Description>
+<Schema/>
+<Value/>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Parameter>
+<Name>blockAnswer</Name>
+<Label>Block answer</Label>
+<Description>client (the client's own format; the assembly needs a catch for PrismaAIRSBlock) or error (a global pre-flow: an error status in the gateway's error JSON)</Description>
+<Schema/>
+<Value>client</Value>
+<ValueType>string</ValueType>
+<Required>off</Required></Parameter>
+<Assembly class="Assembly">prisma-airs_1.0.0</Assembly></AssemblyFunction></configuration><files><file name="local:///policy/prisma-airs/airs-apic.js" src="local/policy/prisma-airs/airs-apic.js" location="local" hash="Yo3/rX5pByVE0Se8kPwTaX5e+VA="/></files></datapower-configuration>

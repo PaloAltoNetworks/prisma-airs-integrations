@@ -14,7 +14,8 @@ import software.amazon.awssdk.core.exception.SdkClientException;
  *       signed, or sent; nothing reached AWS and nothing was billed.</li>
  *   <li><b>response leg</b> — thrown from {@code afterExecution} (outside the SDK's retry loop, so
  *       it arrives unwrapped and is never retried); the model's response was received but is
- *       withheld from the application.</li>
+ *       withheld from the application. A blocked streamed reply ends its stream with this exception
+ *       (delivered to the stream handler's {@code exceptionOccurred} and to the returned future).</li>
  * </ul>
  *
  * <p>It extends {@link SdkClientException} so that the <em>async</em> client delivers the same type:
@@ -55,17 +56,58 @@ public final class PrismaAirsBlockedException extends SdkClientException {
         this.verdictJson = verdictJson;
     }
 
+    /** A copy the SDK's builder made (it adds the attempt count when a failure leaves its retry stage). */
+    private PrismaAirsBlockedException(SdkClientException.Builder builder, PrismaAirsBlockedException original) {
+        super(builder);
+        this.leg = original.leg;
+        this.category = original.category;
+        this.scanId = original.scanId;
+        this.reportId = original.reportId;
+        this.transactionId = original.transactionId;
+        this.operation = original.operation;
+        this.verdictJson = original.verdictJson;
+    }
+
+    /**
+     * Keeps this type, and the verdict it carries, when the SDK rebuilds the exception. A streamed reply that is
+     * blocked fails inside the SDK's retry stage, which rebuilds the failure through {@code toBuilder()} to add
+     * the attempt count; without this the caller would get a plain {@code SdkClientException}.
+     */
+    @Override
+    public SdkClientException.Builder toBuilder() {
+        return new Rebuilder(this);
+    }
+
+    private static final class Rebuilder extends SdkClientException.BuilderImpl {
+        private final PrismaAirsBlockedException original;
+
+        Rebuilder(PrismaAirsBlockedException original) {
+            super(original);
+            this.original = original;
+        }
+
+        @Override
+        public PrismaAirsBlockedException build() {
+            return new PrismaAirsBlockedException(this, original);
+        }
+    }
+
     /** {@code "prompt"} or {@code "response"} — the scan leg that blocked. */
     public String leg() {
         return leg;
     }
 
-    /** The verdict category (e.g. {@code "malicious"}), or {@code "airs_error"} for fail-closed blocks. */
+    /**
+     * The verdict category (e.g. {@code "malicious"}), or one of this integration's own: {@code "airs_error"}
+     * (no usable verdict under the fail-closed posture, or a request AIRS refused), {@code "unscannable"}
+     * (content that cannot be read as text, or nothing to read), {@code "too_large"} (more text than one leg
+     * may send), {@code "mask_unappliable"} (a masked copy that does not map back to the reply's text).
+     */
     public String category() {
         return category;
     }
 
-    /** The AIRS scan id, when the verdict carried one ({@code null} for fail-closed blocks). */
+    /** The AIRS scan id, when the verdict carried one ({@code null} for this integration's own categories). */
     public String scanId() {
         return scanId;
     }
@@ -85,7 +127,7 @@ public final class PrismaAirsBlockedException extends SdkClientException {
         return operation;
     }
 
-    /** The raw verdict JSON as returned by the AIRS API, or {@code null} for fail-closed blocks. */
+    /** The raw verdict JSON as returned by the AIRS API, or {@code null} for this integration's own categories. */
     public String verdictJson() {
         return verdictJson;
     }

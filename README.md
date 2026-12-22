@@ -40,13 +40,17 @@ This repository collects example configurations, sample code, and reference patt
 | [MuleSoft (AI Gateway Custom Policy — LLM + MCP)](./Gateways/ai-gateways/mulesoft/custom-policy/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [MuleSoft (API Gateway — plain API instances)](./Gateways/api-gateways/mulesoft/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [KrakenD (Community Edition)](./Gateways/api-gateways/krakend/) | API Gateway | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [IBM (DataPower Gateway)](./Gateways/api-gateways/ibm/datapower/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| [IBM (API Connect on DataPower API Gateway)](./Gateways/api-gateways/ibm/api-connect/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| [IBM (DataPower Nano Gateway, tested offline only)](./Gateways/api-gateways/ibm/nano/) | API Gateway | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [IBM (ContextForge MCP gateway)](./Gateways/api-gateways/ibm/contextforge/) | AI Gateway | ⚠️ | ⚠️ | ⚠️ | ✅ | ✅ |
 | [Databricks (Unity AI Gateway: Python Policy, App and AWS Adapters)](./Gateways/ai-gateways/databricks/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [LiteLLM](./LiteLLM/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | [Bifrost](./Bifrost/) | AI Gateway | ✅ | ✅ | ⚠️ | ❌ | ❌ |
 | [n8n](./n8n/) | Workflow Automation | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [TrueFoundry](./TrueFoundry/) | AI Gateway | ✅ | ✅ | ⚠️ | ❌ | ❌ |
-| [AWS (Lambda Decorator)](./AWS/lambda-decorator/) | Serverless Compute | ✅ | ✅ | ❌ | ❌ | ❌ |
-| [AWS (Bedrock SDK Hooks — Python · Node.js · Java · Go)](./AWS/bedrock-sdk-hooks/) | AI SDK | ✅ | ✅ | ⚠️ | ❌ | ❌ |
+| [AWS (Lambda Decorator)](./AWS/lambda-decorator/) | Serverless Compute | ✅ | ✅ | ❌ | ⚠️ | ⚠️ |
+| [AWS (Bedrock SDK Hooks — Python · Node.js · Java · Go)](./AWS/bedrock-sdk-hooks/) | AI SDK | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [AWS (Bedrock AgentCore)](./AWS/bedrock-agentcore/) | Agent Runtime | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [AWS (Strands Agents)](./AWS/strands-agents/) | Agent Framework | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
 | [AWS (Bedrock AgentCore Gateway)](./AWS/bedrock-agentcore-gateway/) | AI Gateway | ✅ | ✅ | ✅ | ✅ | ✅ |

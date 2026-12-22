@@ -2,7 +2,8 @@
 
 Evidence gathered from the **actual AWS SDK for Java v2 sources, version 2.53.2**, downloaded
 from Maven Central (`software.amazon.awssdk:sdk-core:2.53.2:sources`,
-`software.amazon.awssdk:bedrockruntime:2.53.2:sources`, `software.amazon.awssdk:json-utils:2.53.2:sources`).
+`software.amazon.awssdk:bedrockruntime:2.53.2:sources`, `software.amazon.awssdk:json-utils:2.53.2:sources`,
+`software.amazon.awssdk:aws-core:2.53.2:sources`, `software.amazon.awssdk:utils:2.53.2:sources`).
 File paths below are paths inside those source jars. Nothing in this document is asserted from memory.
 
 ---
@@ -301,10 +302,11 @@ has to remember anything at any call site or client-construction site. This is w
 - The two streaming operations exist **only on the async client**: `converseStream` and
   `invokeModelWithResponseStream` are declared on `BedrockRuntimeAsyncClient` and absent from the
   sync `BedrockRuntimeClient` interface (bedrockruntime 2.53.2 sources).
-- `software.amazon.awssdk.protocols.jsoncore.JsonNode` / `JsonWriter` ship in
-  `software.amazon.awssdk:json-utils`, a compile-scope transitive of `bedrockruntime`
-  (bedrockruntime POM → `aws-json-protocol` → `json-utils`; `json-utils` is also declared directly
-  in the `services` parent POM). Zero third-party JSON libraries are needed.
+- `software.amazon.awssdk.protocols.jsoncore.JsonNode` ships in `software.amazon.awssdk:json-utils`,
+  a compile-scope transitive of `bedrockruntime` (bedrockruntime POM → `aws-json-protocol` →
+  `json-utils`; `json-utils` is also declared directly in the `services` parent POM). The interceptor
+  uses it only for the verdict it hands to `onVerdict`; everything else is read and written by its own
+  strict JSON reader and writer. Zero third-party JSON libraries are needed.
 - The `services` parent POM gives every service module `apache5-client` and `netty-nio-client` at
   runtime scope, so `bedrockruntime` alone is a complete dependency set for a working sync client.
 - Model API surface used by the interceptor, verified in bedrockruntime 2.53.2 sources:
@@ -312,3 +314,99 @@ has to remember anything at any call site or client-construction site. This is w
   `InvokeModelRequest.body()` (`SdkBytes`) / `modelId()`, `InvokeModelResponse.body()` (`SdkBytes`,
   fully buffered), `ContentBlock.text()/fromText()`, `ConversationRole.USER`,
   `ConverseOutput.builder().message(...)`, and `StopReason.CONTENT_FILTERED`.
+
+---
+
+## (e) Streamed replies: the async response body seam
+
+The two streaming operations (`converseStream`, `invokeModelWithResponseStream`) exist only on the
+async client, and their output is an event stream that never becomes one response object. The seam
+that sees it is `ExecutionInterceptor.modifyAsyncHttpResponseContent`, which may replace the raw body
+publisher (`software/amazon/awssdk/core/interceptor/ExecutionInterceptor.java`):
+
+```java
+default Optional<Publisher<ByteBuffer>> modifyAsyncHttpResponseContent(Context.ModifyHttpResponse context,
+                                                                       ExecutionAttributes executionAttributes) {
+```
+
+Every async call runs through it, streaming ones included. The generated client hands the event-stream
+transformer to `clientHandler.execute(params, restAsyncResponseTransformer)`
+(`DefaultBedrockRuntimeAsyncClient.java`, `converseStream`), and `BaseAsyncClientHandler.doExecute`
+wraps every response handler in `AsyncAfterTransmissionInterceptorCallingResponseHandler`, whose
+`onStream` calls the chain before the transformer sees a byte
+(`software/amazon/awssdk/core/internal/http/async/AsyncAfterTransmissionInterceptorCallingResponseHandler.java`):
+
+```java
+public void onStream(Publisher<ByteBuffer> publisher) {
+    Optional<Publisher<ByteBuffer>> newPublisher = context.interceptorChain()
+                                                          .modifyAsyncHttpResponse(...responsePublisher(publisher)...)
+                                                          .responsePublisher();
+```
+
+The interceptor wraps the publisher only for successful responses of the two streaming operations, and
+returns the original publisher for everything else (returning an empty `Optional` would replace it with
+`null` in `ExecutionInterceptorChain.modifyAsyncHttpResponse`). Its wrapper reads the AWS event-stream
+frames as they pass, emits one item downstream for each item from upstream (so demand passes through
+unchanged), and scans the assembled reply in `onComplete`.
+
+**How a block reaches the application.** The event-stream transformer decodes the wrapped publisher and
+reports a failure to the application's handler and to the returned future
+(`software/amazon/awssdk/awscore/eventstream/EventStreamAsyncResponseTransformer.java`):
+
+```java
+eventStreamResponseHandler.onEventStream(publisher.flatMapIterable(decoder::decode)
+                                                  .flatMapIterable(this::transformMessage)
+                                                  .doAfterOnComplete(this::handleOnStreamComplete)
+                                                  .doAfterOnError(this::handleOnStreamError)
+```
+
+`handleOnStreamError` calls `exceptionOccurred`, which calls the handler's `exceptionOccurred` and
+completes the transform future exceptionally; `complete()` is never called.
+
+**Why the error waits for demand.** The decoded events pass through `FlatteningSubscriber`, which on an
+upstream error tells its subscriber "no matter what state the queue is in"
+(`software/amazon/awssdk/utils/async/BaseSubscriberAdapter.java`, `handleOnErrorState`), so events still
+queued would be dropped. It asks upstream for more only when its queue is empty
+(`FlatteningSubscriber.additionalUpstreamDemandNeededCheck` returns `allItems.isEmpty()`). The wrapper
+therefore delivers the blocked error (or the frames it held back) when the application asks for more, or
+at once if a request is already outstanding: the application has then taken every event it was sent.
+
+**The SDK rebuilds the failure.** A stream failure surfaces through the retry stage, which rebuilds the
+last exception to add the attempt count
+(`software/amazon/awssdk/core/internal/http/pipeline/stages/utils/RetryableStageHelper.java`):
+
+```java
+SdkException newException = lastException.toBuilder().numAttempts(retriesAttemptedSoFar() + 1).build();
+```
+
+`SdkClientException.toBuilder()` builds a plain `SdkClientException`, so `PrismaAirsBlockedException`
+overrides `toBuilder()` with a builder that builds a `PrismaAirsBlockedException` carrying the same leg,
+category and scan id. Without it a blocked stream would reach the caller as a generic
+`SdkClientException`.
+
+---
+
+## (f) Per-call values: request-level execution attributes
+
+`RequestOverrideConfiguration.Builder` accepts execution attributes
+(`software/amazon/awssdk/core/RequestOverrideConfiguration.java`):
+
+```java
+<T> B putExecutionAttribute(ExecutionAttribute<T> attribute, T value);
+```
+
+They are merged into the execution's attributes before any interceptor runs
+(`software/amazon/awssdk/awscore/internal/AwsExecutionContextBuilder.java`,
+`invokeInterceptorsAndCreateExecutionContext`):
+
+```java
+ExecutionAttributes executionAttributes = mergeExecutionAttributeOverrides(
+    executionParams.executionAttributes(),
+    clientConfig.option(SdkClientOption.EXECUTION_ATTRIBUTES),
+    originalRequest.overrideConfiguration().map(c -> c.executionAttributes()).orElse(null));
+```
+
+So `PrismaAirsInterceptor.SESSION_ID` and `PrismaAirsInterceptor.APP_USER`, put on one request, are
+visible in `beforeExecution` for that call only, on clients registered per client or through classpath
+auto-discovery alike.
+
