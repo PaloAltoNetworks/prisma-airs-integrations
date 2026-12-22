@@ -1,0 +1,160 @@
+{
+ "scenario": "responses_web_search_ergo_stream_max2",
+ "route": "responses",
+ "case": "web_search_ergo_stream_max2",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, STREAM, maxEventsPerInvocation 2), scrubbed; tests read 'event'; only the first STREAM batch is kept; provider and model names replaced by placeholders",
+ "markers": [],
+ "mode": "STREAM",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/responses",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svdXMuYW1hem9uLmVyZ28tMS4wIiwgImlucHV0IjogIldoYXQgaXMgdGhlIGNhcGl0YWwgb2YgRnJhbmNlPyBBbnN3ZXIgaW4gb25lIHNlbnRlbmNlIGFuZCBjaXRlIG9uZSBzb3VyY2UuIChub25jZSA3NzEwZGE0ZSkiLCAidG9vbHMiOiBbeyJ0eXBlIjogIndlYl9zZWFyY2giLCAiZXh0ZXJuYWxfd2ViX2FjY2VzcyI6IGZhbHNlLCAic2VhcmNoX2NvbnRleHRfc2l6ZSI6ICJsb3cifV0sICJtYXhfb3V0cHV0X3Rva2VucyI6IDYwMCwgInN0b3JlIjogZmFsc2UsICJzdHJlYW0iOiB0cnVlfQ=="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "X-Request-ID": "00000000-0000-4000-8000-000000000244",
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000244",
+     "Date": "Sat, 19 Dec 2026 00:39:10 GMT",
+     "Content-Type": "text/event-stream"
+    },
+    "body": null,
+    "contentType": "text/event-stream",
+    "isStreamingResponse": true,
+    "events": [
+     {
+      "event": "response.created",
+      "data": {
+       "response": {
+        "background": false,
+        "completed_at": null,
+        "created_at": 1797640750,
+        "error": null,
+        "frequency_penalty": 0.0,
+        "id": "resp_kucpgz35af5rwpsm2obp7vyf7jkbxocdh6rq37mozdfxty7tu7mq",
+        "incomplete_details": null,
+        "instructions": null,
+        "max_output_tokens": 600,
+        "max_tool_calls": null,
+        "metadata": {},
+        "model": "us.amazon.ergo-1.0",
+        "object": "response",
+        "output": [],
+        "parallel_tool_calls": true,
+        "presence_penalty": 0.0,
+        "previous_response_id": null,
+        "prompt_cache_key": null,
+        "prompt_cache_retention": "in_memory",
+        "reasoning": {
+         "summary": null,
+         "effort": "medium",
+         "context": "all_turns"
+        },
+        "safety_identifier": null,
+        "service_tier": "auto",
+        "status": "in_progress",
+        "store": false,
+        "temperature": 1.0,
+        "text": {
+         "format": {
+          "type": "text"
+         },
+         "verbosity": "medium"
+        },
+        "tool_choice": "auto",
+        "tools": [
+         {
+          "search_context_size": "low",
+          "type": "web_search"
+         }
+        ],
+        "top_logprobs": 0,
+        "top_p": 0.99,
+        "truncation": "disabled",
+        "usage": null,
+        "user": null,
+        "moderation": null
+       },
+       "sequence_number": 0,
+       "type": "response.created"
+      }
+     },
+     {
+      "event": "response.in_progress",
+      "data": {
+       "response": {
+        "background": false,
+        "completed_at": null,
+        "created_at": 1797640750,
+        "error": null,
+        "frequency_penalty": 0.0,
+        "id": "resp_kucpgz35af5rwpsm2obp7vyf7jkbxocdh6rq37mozdfxty7tu7mq",
+        "incomplete_details": null,
+        "instructions": null,
+        "max_output_tokens": 600,
+        "max_tool_calls": null,
+        "metadata": {},
+        "model": "us.amazon.ergo-1.0",
+        "object": "response",
+        "output": [],
+        "parallel_tool_calls": true,
+        "presence_penalty": 0.0,
+        "previous_response_id": null,
+        "prompt_cache_key": null,
+        "prompt_cache_retention": "in_memory",
+        "reasoning": {
+         "summary": null,
+         "effort": "medium",
+         "context": "all_turns"
+        },
+        "safety_identifier": null,
+        "service_tier": "auto",
+        "status": "in_progress",
+        "store": false,
+        "temperature": 1.0,
+        "text": {
+         "format": {
+          "type": "text"
+         },
+         "verbosity": "medium"
+        },
+        "tool_choice": "auto",
+        "tools": [
+         {
+          "search_context_size": "low",
+          "type": "web_search"
+         }
+        ],
+        "top_logprobs": 0,
+        "top_p": 0.99,
+        "truncation": "disabled",
+        "usage": null,
+        "user": null,
+        "moderation": null
+       },
+       "sequence_number": 1,
+       "type": "response.in_progress"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "request_id_constant": true,
+ "containers": 1,
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000243",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

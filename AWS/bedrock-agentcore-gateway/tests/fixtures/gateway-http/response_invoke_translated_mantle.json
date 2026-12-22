@@ -1,0 +1,47 @@
+{
+ "scenario": "invoke_translated_mantle",
+ "route": "invoke",
+ "case": "translated_mantle",
+ "point": "RESPONSE",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/model/example-mantle/acme.gen-oss-20b/invoke",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtZXNzYWdlcyI6IFt7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogIlNheSBoZWxsbyBpbiB0aHJlZSB3b3Jkcy4ifV0sICJtYXhfdG9rZW5zIjogMzAwLCAicmVhc29uaW5nX2VmZm9ydCI6ICJsb3cifQ=="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "access-control-allow-origin": "*",
+     "x-request-id": "req_eivv5265xng5srytbsb2mozstdfx3yu6xhcahornlnvpizbdwkha",
+     "x-amzn-requestid": "req_eivv5265xng5srytbsb2mozstdfx3yu6xhcahornlnvpizbdwkha",
+     "vary": "origin, access-control-request-method, access-control-request-headers",
+     "Date": "Fri, 18 Dec 2026 23:46:20 GMT",
+     "Content-Type": "application/json",
+     "access-control-expose-headers": "x-amzn-requestid,x-request-id,date,x-amzn-usage-reservation-quota,x-amzn-usage-reservation-remaining-quota,x-amzn-usage-reservation-spillover,x-amzn-gateway-arn,x-amzn-gateway-limit-name,x-amzn-gateway-limit-unit,x-amzn-gateway-limit,x-amzn-gateway-limit-remaining,x-amzn-gateway-limit-used-percent,x-amzn-gateway-limit-refill,x-amzn-gateway-limit-reset-at,retry-after,x-codex-primary-used-percent,x-codex-primary-window-minutes,x-codex-primary-reset-at,globex-ratelimit-unified-status,globex-ratelimit-unified-reset,globex-ratelimit-unified-representative-claim,globex-ratelimit-unified-overage-status,globex-ratelimit-unified-overage-reset,globex-ratelimit-unified-overage-utilization,globex-ratelimit-unified-overage-surpassed-threshold,x-amzn-gateway-retries,x-amzn-gateway-retries-effective,x-amzn-gateway-retry-reason,retry-after-ms,x-should-retry,x-amzn-gateway-circuit,x-amzn-gateway-provider,x-amzn-gateway-refusal"
+    },
+    "body": "eyJjaG9pY2VzIjpbeyJmaW5pc2hfcmVhc29uIjoic3RvcCIsImluZGV4IjowLCJsb2dwcm9icyI6bnVsbCwibWVzc2FnZSI6eyJjb250ZW50IjoiSGVsbG8sIGhvdyBhcmUgeW91PyIsInJlYXNvbmluZyI6IlByb3ZpZGUgZ3JlZXRpbmcgaW4gMyB3b3Jkcy4iLCJyZWZ1c2FsIjpudWxsLCJyb2xlIjoiYXNzaXN0YW50In19XSwiY3JlYXRlZCI6MTc5NzYzNzU4MCwiaWQiOiJjaGF0Y21wbC0wMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwNTMiLCJtb2RlbCI6ImFjbWUuZ2VuLW9zcy0yMGIiLCJvYmplY3QiOiJjaGF0LmNvbXBsZXRpb24iLCJzZXJ2aWNlX3RpZXIiOiJkZWZhdWx0IiwidXNhZ2UiOnsiY29tcGxldGlvbl90b2tlbnMiOjIzLCJwcm9tcHRfdG9rZW5zIjo3MywicHJvbXB0X3Rva2Vuc19kZXRhaWxzIjp7ImF1ZGlvX3Rva2VucyI6MCwiY2FjaGVkX3Rva2VucyI6MzJ9LCJ0b3RhbF90b2tlbnMiOjk2fX0=",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000052",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

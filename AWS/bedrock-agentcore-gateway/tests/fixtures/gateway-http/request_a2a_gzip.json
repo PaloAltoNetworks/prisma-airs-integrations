@@ -1,0 +1,36 @@
+{
+ "scenario": "a2a_gzip",
+ "route": "a2a",
+ "case": "gzip",
+ "point": "REQUEST",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [],
+ "probe_action": "pass",
+ "event_bytes": 364,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-a2a",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "H4sIAAAAAAAC/02NSQ7CMAxFrxJ5TQCx5AacAbEI1EoLmbBTCTXK3YlTMaz8B/u5wJ1joHSDo4LDdg8bBdMghvCp7SLeYx5jzzwyG4s7xjBIkwwZz60pn6prik4EzIwka48p/J+vzC5Pa85WJ4pX1L+nDZ2FfC7f84yvLFWfzY/oXFR2mZJqqJChXmqtb759BGLSAAAA"
+   },
+   "gatewayResponse": null
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000171",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

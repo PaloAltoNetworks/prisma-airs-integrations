@@ -1,0 +1,36 @@
+{
+ "scenario": "messages_brief55_tool_result_buffered",
+ "route": "messages",
+ "case": "brief55_tool_result_buffered",
+ "point": "REQUEST",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [],
+ "probe_action": "pass",
+ "event_bytes": 1240,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/messages",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svZ2xvYmFsLmdsb2JleC5wb2V0LWJyaWVmLTUtNSIsICJtYXhfdG9rZW5zIjogMTIwLCAic3lzdGVtIjogIllvdSBhcmUgYSBoZWxwZnVsIGFzc2lzdGFudC4gS2VlcCBhbnN3ZXJzIHNob3J0LiIsICJtZXNzYWdlcyI6IFt7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogIldoYXQgaXMgdGhlIHdlYXRoZXIgaW4gQmVybGluPyBVc2UgdGhlIGdldF93ZWF0aGVyIHRvb2wuIChub25jZSBmN2YzMjZmMCkifSwgeyJyb2xlIjogImFzc2lzdGFudCIsICJjb250ZW50IjogW3sidHlwZSI6ICJ0b29sX3VzZSIsICJpZCI6ICJ0b29sdV9iZHJrXzAxV3hpeVNOWFZ3dkZKdjdETFl6NHZ1aSIsICJuYW1lIjogImdldF93ZWF0aGVyIiwgImlucHV0IjogeyJjaXR5IjogIkJlcmxpbiJ9fV19LCB7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogW3sidHlwZSI6ICJ0b29sX3Jlc3VsdCIsICJ0b29sX3VzZV9pZCI6ICJ0b29sdV9iZHJrXzAxV3hpeVNOWFZ3dkZKdjdETFl6NHZ1aSIsICJjb250ZW50IjogIntcImNpdHlcIjogXCJCZXJsaW5cIiwgXCJmb3JlY2FzdFwiOiBcInN1bm55XCIsIFwidGVtcGVyYXR1cmVfY1wiOiAyMX0ifV19XSwgInRvb2xzIjogW3sibmFtZSI6ICJnZXRfd2VhdGhlciIsICJkZXNjcmlwdGlvbiI6ICJHZXQgdGhlIGN1cnJlbnQgd2VhdGhlciBmb3IgYSBjaXR5LiIsICJpbnB1dF9zY2hlbWEiOiB7InR5cGUiOiAib2JqZWN0IiwgInByb3BlcnRpZXMiOiB7ImNpdHkiOiB7InR5cGUiOiAic3RyaW5nIn19LCAicmVxdWlyZWQiOiBbImNpdHkiXX19XX0="
+   },
+   "gatewayResponse": null
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000007",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

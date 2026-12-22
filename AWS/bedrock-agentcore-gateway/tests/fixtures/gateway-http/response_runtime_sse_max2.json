@@ -1,0 +1,68 @@
+{
+ "scenario": "runtime_sse_max2",
+ "route": "runtime",
+ "case": "sse_max2",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, STREAM, maxEventsPerInvocation 2), scrubbed; tests read 'event'; only the first STREAM batch is kept; provider and model names replaced by placeholders",
+ "markers": [],
+ "mode": "STREAM",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-agent/invocations",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJwcm9tcHQiOiAiaGVsbG8gcnVudGltZSAobm9uY2UgNTM5OWNjZGUpIiwgInN0cmVhbSI6IHRydWV9"
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000246",
+     "Date": "Sat, 19 Dec 2026 00:39:18 GMT",
+     "Content-Type": "text/event-stream",
+     "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": "example-probe-session-0000000000000001"
+    },
+    "body": null,
+    "contentType": "text/event-stream",
+    "isStreamingResponse": true,
+    "events": [
+     {
+      "data": {
+       "event": {
+        "contentBlockDelta": {
+         "delta": {
+          "text": "Hello from the probe agent. "
+         }
+        }
+       }
+      }
+     },
+     {
+      "data": {
+       "event": {
+        "contentBlockDelta": {
+         "delta": {
+          "text": "You said: hello runtime (nonce 5399ccde)"
+         }
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ "request_id_constant": true,
+ "containers": 1,
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000245",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

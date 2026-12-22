@@ -1,0 +1,46 @@
+{
+ "scenario": "chat_completions_block_b64",
+ "route": "chat_completions",
+ "case": "block_b64",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [
+  "PROBE-BLOCK-B64"
+ ],
+ "batch": null,
+ "received_offset_s": 0.46,
+ "probe_action": "pass",
+ "event_bytes": 775,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/chat/completions",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svYWNtZS5nZW4tb3NzLTIwYi0xOjAiLCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInVzZXIiLCAiY29udGVudCI6ICJTYXkgaGVsbG8gaW4gdGhyZWUgd29yZHMuIFBST0JFLUJMT0NLLUI2NCAobm9uY2UgNzQwNjMwNzkpIn1dLCAibWF4X3Rva2VucyI6IDMwMCwgInJlYXNvbmluZ19lZmZvcnQiOiAibG93In0="
+   },
+   "gatewayResponse": {
+    "statusCode": 403,
+    "headers": {},
+    "body": "eyJlcnJvciI6IHsibWVzc2FnZSI6ICJCbG9ja2VkIGJ5IHRoZSBwcm9iZSBpbnRlcmNlcHRvciAoUFJPQkUtQkxPQ0stQjY0KS4gUmVmZXJlbmNlOiAwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMzEiLCAidHlwZSI6ICJwZXJtaXNzaW9uX2Vycm9yIiwgImNvZGUiOiAiNDAzIn19",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000031",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}
