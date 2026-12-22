@@ -63,9 +63,10 @@ def test_template_function_is_python_313_on_arm64_with_code_from_the_module(temp
     for var in ("PRISMA_AIRS_PROFILE_NAME", "PRISMA_AIRS_PROFILE_ID", "PRISMA_AIRS_URL", "PRISMA_AIRS_ON_ERROR",
                 "PRISMA_AIRS_ON_UNSCANNABLE", "PRISMA_AIRS_APPLY_MASKED_DATA", "PRISMA_AIRS_APP_NAME",
                 "PRISMA_AIRS_TIMEOUT_S", "PRISMA_AIRS_CHUNK_CHARS", "PRISMA_AIRS_IDENTITY",
-                "PRISMA_AIRS_PROVIDER_WEB_TOOLS"):
+                "PRISMA_AIRS_PROVIDER_WEB_TOOLS", "PRISMA_AIRS_ON_BLOCKED_TOOL"):
         assert var in env, var
     assert env["PRISMA_AIRS_PROVIDER_WEB_TOOLS"] == {"Ref": "ProviderWebTools"}
+    assert env["PRISMA_AIRS_ON_BLOCKED_TOOL"] == {"Ref": "OnBlockedTool"}
 
 
 def test_template_memory_fits_multi_megabyte_bodies_and_the_timeout_stays_within_the_scan_budget(template):
@@ -85,6 +86,7 @@ def test_template_parameters_and_their_safe_defaults(template):
     assert p["ApplyMaskedData"]["Default"] == "false"
     assert p["Identity"]["AllowedValues"] == ["iam", "jwt-sub"]
     assert p["ProviderWebTools"]["Default"] == "allow" and p["ProviderWebTools"]["AllowedValues"] == ["allow", "block"]
+    assert p["OnBlockedTool"]["Default"] == "remove" and p["OnBlockedTool"]["AllowedValues"] == ["remove", "block"]
     assert (p["ChunkChars"]["MinValue"], p["ChunkChars"]["MaxValue"], p["ChunkChars"]["Default"]) == (1000, 90000, 20000)
     assert "service.api.eu" not in (DEPLOY / "template.yaml").read_text()
 
@@ -100,6 +102,7 @@ def test_template_parameter_descriptions_say_what_the_code_does(template):
     assert "carry no IAM principal" in d["Identity"] and "send no app_user" in d["Identity"]
     assert "--identity jwt-sub" in d["Identity"]
     assert "MCP servers" in d["ProviderWebTools"] and "passthrough" in d["ProviderWebTools"]
+    assert "allowed on their own" in d["OnBlockedTool"] and "keeps the whole list back" in d["OnBlockedTool"]
     timeout = d["FunctionTimeoutSeconds"]
     assert "35 or less" in timeout and "at least 40 seconds at REQUEST and 35 at RESPONSE" in timeout
     assert "30 seconds for each batch in STREAM mode" in timeout

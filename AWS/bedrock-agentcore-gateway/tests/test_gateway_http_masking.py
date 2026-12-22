@@ -141,6 +141,72 @@ def test_an_mcp_tool_result_on_an_http_target_is_masked(masking):
     assert rewritten_reply(decision)["result"]["content"][0]["text"] == "Paid with " + MASKED
 
 
+MCP = "/example-mcphttp/mcp"
+
+
+def mcp_request(arguments, rpc_id=3, **params):
+    return {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/call",
+            "params": dict({"name": "charge", "arguments": arguments}, **params)}
+
+
+@pytest.mark.parametrize("copy_at", [{"_meta": {"note": CARD}}, {"_meta": {CARD: 1}}, {"rpc_id": CARD},
+                                     {"note": CARD}], ids=["_meta", "a name in _meta", "the id", "another parameter"])
+def test_a_second_copy_beside_masked_mcp_arguments_withholds_the_mask(masking, copy_at):
+    """The arguments are written back masked, the copy is not: it is checked for itself, whatever the arguments repeat."""
+    event, ctx = kit.http_request_event(MCP, mcp_request({"note": "Card " + CARD}, **copy_at))
+    decision = gw.scan_request(event)
+    assert decision.action == "block" and CARD not in json.dumps(decision.output)
+
+
+@pytest.mark.parametrize("result, more", [
+    ({"_meta": {"note": CARD}}, {}), ({"requestState": "kept for " + CARD}, {}), ({}, {"id": CARD}),
+    ({}, {"note": "Card " + CARD}), ({}, {"note": {CARD: 1}}),
+], ids=["_meta", "requestState", "the id", "a member of its own", "a name in it"])
+def test_a_second_copy_beside_a_masked_mcp_result_withholds_the_mask(masking, result, more):
+    result = dict({"content": [{"type": "text", "text": "Card " + CARD}], "isError": False}, **result)
+    answer = dict({"jsonrpc": "2.0", "id": 3, "result": result}, **more)
+    event, ctx = kit.http_response_event(MCP, mcp_request({}), answer)
+    decision = gw.scan_response(event)
+    assert decision.action == "block" and CARD not in json.dumps(decision.output)
+
+
+@pytest.mark.parametrize("beside", [{}, {"_meta": {"trace": "00-4bf92f35-01", "n": 1}}])
+def test_tokens_beside_a_masked_part_leave_the_mask_in_place(masking, beside):
+    event, ctx = kit.http_request_event(MCP, mcp_request({"note": "Card " + CARD}, **beside))
+    decision = gw.scan_request(event)
+    assert decision.action == "mask"
+    assert rewritten_request(decision) == mcp_request({"note": "Card " + MASKED}, **beside)
+    answer = kit.text_result(3, "Card " + CARD, **beside)
+    decision = gw.scan_response(kit.http_response_event(MCP, mcp_request({}), answer)[0])
+    assert decision.action == "mask" and rewritten_reply(decision) == kit.text_result(3, "Card " + MASKED, **beside)
+
+
+@pytest.mark.parametrize("result", ["Card " + CARD, ["Card " + CARD], 7, None])
+def test_an_mcp_result_that_is_no_object_is_never_masked(masking, result):
+    event, ctx = kit.http_response_event(MCP, mcp_request({}), kit.result(3, result))
+    decision = gw.scan_response(event)
+    assert decision.action == ("block" if CARD in str(result) else "allow"), decision.reason
+    assert not decision.reason.startswith("internal")
+
+
+def test_a_masked_copy_never_goes_into_an_mcp_event_stream(masking):
+    event, ctx = kit.http_response_event(MCP, mcp_request({}), kit.sse(kit.text_result(3, "Card " + CARD)),
+                                         content_type=kit.SSE_TYPE)
+    decision = gw.scan_response(event)
+    assert decision.action == "block" and decision.reason.startswith("verdict")
+
+
+@pytest.mark.parametrize("more, action", [({"method": "ping"}, "mask"), ({"method": "x", "params": {"a": "b"}}, "block"),
+                                          ({"method": "ping", "params": {"a": "Card " + CARD}}, "block")])
+def test_an_answer_that_is_also_a_request_is_masked_only_when_the_request_holds_nothing(masking, more, action):
+    answer = dict(kit.text_result(3, "Card " + CARD), **more)
+    decision = gw.scan_response(kit.http_response_event(MCP, mcp_request({}), answer)[0])
+    assert decision.action == action
+    if action == "mask":
+        assert rewritten_reply(decision) == dict(kit.text_result(3, "Card " + MASKED), **more)
+    assert CARD not in json.dumps(decision.output)
+
+
 def test_a_gzip_request_is_masked_and_compressed_again(masking):
     event, ctx = kit.http_request_event(CHAT, gzip.compress(json.dumps(chat(user("card " + CARD))).encode()))
     decision = gw.scan_request(event)

@@ -200,9 +200,8 @@ def test_a_responses_stream_position_or_part_type_that_holds_free_text_is_read(a
 MCP_TOOLS = [{"name": "lookup", "description": "Look up.", "input_schema": {"type": "object"}}]
 
 
-def listed(tools):
-    """The output of a tools/list tool_event: the tools as one JSON array, member names sorted."""
-    return json.dumps(tools, sort_keys=True, separators=(",", ":"))
+# The one tool of these tests as Prisma AIRS reads it, whatever API defined it: in the shape of an MCP tool.
+LOOKUP = '[{"description":"Look up.","inputSchema":{"type":"object"},"name":"lookup"}]'
 
 
 @pytest.mark.parametrize("item", [
@@ -297,7 +296,7 @@ def test_roles_indexes_stop_reasons_and_labels_that_hold_no_free_text_are_not_se
     passes_with(airs, kit.http_request_event(RESPONSES, body),
                 {"prompt": "lookup\n{}\ndone\nhi"},
                 {"tool_event": {"metadata": {"ecosystem": "mcp", "method": "tools/list", "server_name": "wiki"},
-                                "output": listed(MCP_TOOLS)}})
+                                "output": LOOKUP}})
 
 
 @pytest.mark.parametrize("path, body, prompt", [
@@ -563,7 +562,7 @@ def test_tokens_in_audio_citation_locations_tool_choices_and_provider_results_ar
                                                         "toolConfig": {"tools": TOOLS, "toolChoice": {"auto": {}}}}),
                 {"prompt": "hi"},
                 {"tool_event": {"metadata": {"ecosystem": "mcp", "method": "tools/list",
-                                             "server_name": "example-brtpass"}, "output": listed(TOOLS)}})
+                                             "server_name": "example-brtpass"}, "output": LOOKUP}})
 
 
 def test_a_web_search_result_s_page_age_and_a_fetched_page_s_time_that_hold_no_free_text_are_not_sent(airs):

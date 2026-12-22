@@ -73,6 +73,11 @@ Parameters:
     Default: allow
     AllowedValues: [allow, block]
     Description: block refuses requests that declare web search or fetch tools, or MCP servers, that the model provider runs (what they read reaches the model unscanned), on the inference routes and on passthrough paths wherever the body has a model API's shape.
+  OnBlockedTool:
+    Type: String
+    Default: remove
+    AllowedValues: [remove, block]
+    Description: When Prisma AIRS blocks a tool of a tool list - remove leaves that tool out and passes the others once they were allowed on their own; block keeps the whole list back, so a client that lists the tools first gets none.
   GatewayRoleArn:
     Type: String
     AllowedPattern: "^arn:aws[a-zA-Z-]*:iam::[0-9]{12}:role/.+$"
@@ -205,6 +210,7 @@ Resources:
           PRISMA_AIRS_IDENTITY: !Ref Identity
           PRISMA_AIRS_STRICT_VERDICT: !Ref StrictVerdict
           PRISMA_AIRS_PROVIDER_WEB_TOOLS: !Ref ProviderWebTools
+          PRISMA_AIRS_ON_BLOCKED_TOOL: !Ref OnBlockedTool
       Tags: !If
         - HasTag
         - - Key: !Select [0, !Split ["=", !Ref ResourceTag]]

@@ -170,7 +170,10 @@ def test_tool_definitions_on_another_path_of_a_model_target_go_as_a_tools_list(a
     gw.handler(event, ctx)
     assert tool_events(airs, "tools/list") == [{"metadata": {"ecosystem": "mcp", "method": "tools/list",
                                                              "server_name": "example-gen"},
-                                                "output": "[" + J(tools[0]) + "]"}]
+                                                "output": "[" + J({
+                                                    "name": "lookup", "description": "Look an order up.",
+                                                    "inputSchema": {"type": "object", "properties": {}},
+                                                    "_meta": {"tool": {"type": "function"}}}) + "]"}]
     assert {"prompt": "Which card?"} in airs.contents
 
 
@@ -425,12 +428,13 @@ def test_a_reply_copied_to_leave_its_vectors_out_is_never_masked_but_blocked(air
 
 
 def test_a_tool_call_beside_an_embedding_member_is_still_a_tool_event(airs):
-    airs.block_on(NEEDLE)
     reply = {"choices": [{"message": {"content": None, "tool_calls": [{"id": "t", "type": "function", "function": {
         "name": "send", "arguments": json.dumps({"body": INJ})}}]}}], "embedding": []}
     event, ctx = kit.http_response_event(CHAT, ASKED, reply)
-    assert blocked_by_a_verdict(gw.scan_response(event))
+    assert gw.scan_response(event).action == "allow"        # every scan is awaited when all of them allow
     assert [e["metadata"]["tool_invoked"] for e in tool_events(airs)] == ["send"]
+    airs.block_on(NEEDLE)
+    assert blocked_by_a_verdict(gw.scan_response(event))
 
 
 def test_text_beside_generated_images_is_read_under_allow(airs, env):

@@ -33,6 +33,14 @@ def raw_of(name, which="response"):
     return kit.unb64(part["body"]).decode("utf-8")
 
 
+# The definitions of the recorded requests as Prisma AIRS reads them: in the shape of an MCP tool, the rest under _meta.
+GET_WEATHER = {"name": "get_weather", "description": "Get the current weather for a city.",
+               "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}
+CHAT_WEATHER = dict(GET_WEATHER, _meta={"tool": {"type": "function"}})
+WEB_SEARCH = {"name": "", "_meta": {"definition": {"type": "web_search", "external_web_access": False,
+                                                   "search_context_size": "low"}}}
+
+
 def tools_list(server, tools):
     return {"tool_event": {"metadata": {"ecosystem": "mcp", "method": "tools/list", "server_name": server},
                            "output": "[" + ",".join(J(t) for t in tools) + "]"}}
@@ -77,8 +85,7 @@ def test_chat_completions_reply_is_a_response_beside_the_newest_user_turn(airs):
 
 def test_chat_completions_tool_definitions_go_as_a_tools_list_tool_event(airs):
     run(airs, "request_chat_completions_tool_call")
-    tools = body_of("request_chat_completions_tool_call")["tools"]
-    assert sent(airs) == expect({"prompt": SYSTEM + "\n" + WEATHER}, tools_list("example-bedrock", tools))
+    assert sent(airs) == expect({"prompt": SYSTEM + "\n" + WEATHER}, tools_list("example-bedrock", [CHAT_WEATHER]))
 
 
 def test_chat_completions_tool_call_goes_as_a_tool_event_input_and_stays_in_the_reply(airs):
@@ -91,10 +98,9 @@ def test_chat_completions_tool_call_goes_as_a_tool_event_input_and_stays_in_the_
 
 def test_chat_completions_history_with_the_assistant_turn_and_the_tool_result_goes_as_prompt(airs):
     run(airs, "request_chat_completions_tool_result")
-    tools = body_of("request_chat_completions_tool_result")["tools"]
     history = "\n".join([SYSTEM, WEATHER, "<reasoning>We need to call function.</reasoning>", "get_weather",
                          '{"city":"Berlin"}', RESULT])
-    assert sent(airs) == expect({"prompt": history}, tools_list("example-bedrock", tools))
+    assert sent(airs) == expect({"prompt": history}, tools_list("example-bedrock", [CHAT_WEATHER]))
 
 
 def test_chat_completions_reply_after_a_tool_result_takes_the_tool_result_as_context(airs):
@@ -120,7 +126,7 @@ def test_responses_request_and_reply(airs):
 def test_responses_web_search_tool_definition_goes_as_a_tools_list(airs):
     run(airs, "request_responses_web_search_ergo")
     body = body_of("request_responses_web_search_ergo")
-    assert sent(airs) == expect({"prompt": body["input"]}, tools_list("example-bedrock", body["tools"]))
+    assert sent(airs) == expect({"prompt": body["input"]}, tools_list("example-bedrock", [WEB_SEARCH]))
 
 
 def test_responses_web_search_reply_queries_urls_and_citations(airs):
@@ -168,7 +174,7 @@ def test_messages_tool_use_request_and_reply(airs):
     run(airs, "request_messages_brief55_tool_use_buffered")
     body = body_of("request_messages_brief55_tool_use_buffered")
     question = body["messages"][0]["content"]
-    assert sent(airs) == expect({"prompt": SYSTEM + "\n" + question}, tools_list("example-bedrock", body["tools"]))
+    assert sent(airs) == expect({"prompt": SYSTEM + "\n" + question}, tools_list("example-bedrock", [GET_WEATHER]))
     airs.calls.clear()
     run(airs, "response_messages_brief55_tool_use_buffered")
     assert sent(airs) == expect({"prompt": question, "response": 'get_weather\n{"city":"Berlin"}'},
@@ -180,7 +186,7 @@ def test_messages_history_with_tool_use_and_tool_result_goes_as_prompt(airs):
     body = body_of("request_messages_brief55_tool_result_buffered")
     question = body["messages"][0]["content"]
     history = "\n".join([SYSTEM, question, "get_weather", '{"city":"Berlin"}', RESULT])
-    assert sent(airs) == expect({"prompt": history}, tools_list("example-bedrock", body["tools"]))
+    assert sent(airs) == expect({"prompt": history}, tools_list("example-bedrock", [GET_WEATHER]))
 
 
 def test_a_reply_holding_only_a_signed_empty_thinking_block_passes_without_a_scan(airs):

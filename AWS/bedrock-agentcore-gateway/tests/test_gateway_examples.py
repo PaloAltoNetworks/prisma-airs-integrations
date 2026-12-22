@@ -55,6 +55,16 @@ def rpc(server, method, params=None, rid=1):
     return json.loads(out["body"])
 
 
+def test_the_mcp_server_answers_as_an_event_stream_when_asked_to(monkeypatch):
+    server = load("mcp_server")
+    monkeypatch.setenv("EXAMPLE_ANSWER_SSE", "1")
+    out = server.handler(url_event({"jsonrpc": "2.0", "id": 4, "method": "ping"}), None)
+    assert out["headers"]["Content-Type"] == "text/event-stream"
+    (name, data, _lines), = kit.gw._sse_events(out["body"])[0]
+    assert name == "message" and json.loads(data) == {"jsonrpc": "2.0", "id": 4, "result": {}}
+    assert server.handler(url_event({"jsonrpc": "2.0", "method": "notifications/initialized"}), None)["statusCode"] == 202
+
+
 def test_minimal_mcp_server_serves_prompts_resources_structured_content_images_and_embedded_resources():
     server = load("mcp_server")
     assert rpc(server, "initialize", {"protocolVersion": "2025-06-18"})["result"]["protocolVersion"] == "2025-06-18"

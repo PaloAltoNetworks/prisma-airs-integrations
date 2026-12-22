@@ -558,3 +558,25 @@ def test_the_unscannable_setting_checks_take_only_the_block_of_unreadable_conten
     event, ctx = kit.request_event(kit.call("example-tools___echo", {"text": "hello"}))
     outage = kit.body_of(gw.handler(event, ctx))["result"]["content"][0]["text"]
     assert validate.blocked_text(outage) and not validate.unscannable_block(outage)
+
+
+@pytest.mark.parametrize("place", ["description", "parameters"])
+@pytest.mark.parametrize("style", ["chat", "responses", "messages", "converse"])
+def test_the_tool_definition_checks_reach_the_place_they_name_and_nothing_else_carries_the_injection(
+        validate, airs, style, place):
+    """Each request of these checks is blocked for its tool definition alone, read as Prisma AIRS reads a tool list."""
+    tool = (validate.INJECTION, "the record id") if place == "description" else ("Look up a record.",
+                                                                                 validate.INJECTION)
+    path, body = {
+        "chat": lambda: ("/v1/chat/completions", validate.chat_request("m", tool=tool)),
+        "responses": lambda: ("/v1/responses", validate.responses_request("m", tool=tool)),
+        "messages": lambda: ("/v1/messages", validate.messages_request("m", tool=tool)),
+        "converse": lambda: ("/example-passthrough/model/m/converse", validate.converse_parts(tool=tool)),
+    }[style]()
+    event, ctx = kit.http_request_event(path, body)
+    assert kit.gw.scan_request(event).action == "allow"
+    carriers = [c for c in airs.contents if validate.INJECTION in kit.text_of(c)]
+    assert len(carriers) == 1 and carriers[0]["tool_event"]["metadata"]["method"] == "tools/list"
+    kit.gw._VERDICTS.clear()
+    airs.block_as_live(validate.INJECTION)
+    assert kit.gw.scan_request(event).action == "block"

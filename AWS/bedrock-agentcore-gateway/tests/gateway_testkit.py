@@ -478,12 +478,67 @@ def dlp_block_answer(content, n):
     return _ids(answer("prompt_block_dlp"), n)
 
 
+# What Prisma AIRS reads of a tool in a tools/list event, measured on the live API: these members and no others. A value
+# it cannot parse (a tool that is not an object, a name or description that is not text, an annotation of another type)
+# is answered with HTTP 400.
+LIST_TEXTS = ("name", "title", "description")
+LIST_HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+
+
+def list_parses(tool):
+    if not isinstance(tool, dict) or any(not isinstance(tool.get(k), (str, type(None))) for k in LIST_TEXTS):
+        return False
+    notes, meta = tool.get("annotations"), tool.get("_meta")
+    if not isinstance(notes, (dict, type(None))) or not isinstance(meta, (dict, type(None))):
+        return False
+    notes = notes or {}
+    return isinstance(notes.get("title"), (str, type(None))) and all(
+        isinstance(notes.get(k), (bool, type(None))) for k in LIST_HINTS)
+
+
+def list_reads(tool):
+    """The text of a listed tool that Prisma AIRS checks, as one JSON text."""
+    read = {k: tool[k] for k in LIST_TEXTS + ("inputSchema", "outputSchema", "_meta") if k in tool}
+    read["annotations"] = {k: v for k, v in (tool.get("annotations") or {}).items() if k in LIST_HINTS + ("title",)}
+    return json.dumps(read, ensure_ascii=False)
+
+
+def is_list(content, doc=None):
+    """True for a tools/list event."""
+    return ((content.get("tool_event") or {}).get("metadata") or {}).get("method") == "tools/list"
+
+
+def list_answer(content, n, needle, alert=None):
+    """The answer to a tools/list event as the live API gives it: one entry per tool, in the order sent, with what was
+    found in that tool; blocked when needle was found in any. A tool that holds alert has a finding (dlp) the profile
+    only reports: true in its entry, the category malicious, the action still allow. None when the list cannot be
+    parsed (HTTP 400)."""
+    tools = json.loads(content["tool_event"]["output"])
+    if not all(list_parses(t) for t in tools):
+        return None
+    doc = answer("tools_list_block_injection")
+    side = doc["tool_detected"]["output_detected"]
+    clean, bad = side["detection_entries"][0], side["detection_entries"][1]
+    entries = [dict(copy.deepcopy(bad if needle in list_reads(t) else clean), tool_invoked=t.get("name") or "")
+               for t in tools]
+    reported = [alert is not None and alert in list_reads(t) for t in tools]
+    for entry, told in zip(entries, reported):
+        entry["detections"] = dict(entry["detections"], dlp=told or entry["detections"].get("dlp", False))
+    if not any(needle in list_reads(t) for t in tools):
+        doc = answer("tools_list_allow")
+        doc["category"] = "malicious" if any(reported) else doc["category"]
+    doc["tool_detected"]["output_detected"]["detection_entries"] = entries
+    doc["tool_detected"]["metadata"] = dict(content["tool_event"]["metadata"])
+    return _ids(doc, n)
+
+
 class FakeAirs:
     """Prisma AIRS at the HTTP layer. Rules are tried in order; the default answer is a recorded allow."""
 
     def __init__(self):
         self.calls = []
         self.rules = []
+        self._listed = []
         self._lock = threading.Lock()
         self._n = 0
 
@@ -491,12 +546,28 @@ class FakeAirs:
         redirect = getattr(gw, "_NoRedirect", urllib.request.HTTPRedirectHandler)
         opener = urllib.request.build_opener(redirect(), _Handler(self))
         monkeypatch.setattr(gw, "_OPENER", opener, raising=False)
+        scan_all = getattr(gw._scan_all, "plain", gw._scan_all)
+
+        def noted(items, *args, **more):
+            if not self.calls:
+                self._listed.clear()
+            self._listed.extend(items)
+            return scan_all(items, *args, **more)
+        noted.plain = scan_all
+        monkeypatch.setattr(gw, "_scan_all", noted)
         return self
 
     # -- what was sent
     @property
     def contents(self):
-        return [c["json"]["contents"][0] for c in self.calls]
+        """The items sent, in the order the interceptor listed them: the scans of one point run at the same time, so
+        the order they arrive in is not fixed."""
+        sent, out = [c["json"]["contents"][0] for c in self.calls], []
+        for item in self._listed:
+            if item in sent:
+                sent.remove(item)
+                out.append(item)
+        return out + sent
 
     def sent(self):
         """All items sent, as text, for 'never sent' checks."""
@@ -509,6 +580,19 @@ class FakeAirs:
 
     def block_on(self, needle):
         return self.on(lambda c, d: needle in text_of(c), lambda f, req, c, d, n: f.json(req, injection_answer(c, n)))
+
+    def block_as_live(self, needle, alert=None):
+        """Block on needle, an injection, where the live API would find it: a tool list is answered tool by tool and
+        read only where Prisma AIRS reads a listed tool; a prompt and a tool call are read whole; the response field
+        is not checked for injections. alert: a finding the profile only reports."""
+        def reply(f, req, c, d, n):
+            doc = list_answer(c, n, needle, alert)
+            return f.json(req, {"error": {"message": "failed to parse scan content"}}, 400) if doc is None \
+                else f.json(req, doc)
+
+        def found(c, d):
+            return needle in text_of({k: v for k, v in c.items() if k != "response"})
+        return self.on(is_list, reply).on(found, lambda f, req, c, d, n: f.json(req, injection_answer(c, n)))
 
     def mask_cards(self):
         return self.on(lambda c, d: CARD in text_of(c), lambda f, req, c, d, n: f.json(req, mask_answer(c, n)))

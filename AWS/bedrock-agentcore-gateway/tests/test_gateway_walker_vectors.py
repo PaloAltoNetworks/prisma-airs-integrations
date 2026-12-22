@@ -237,7 +237,7 @@ def test_responses_items_of_a_reply(airs):
         {"tool_event": {"metadata": dict(md, server_name="crm", tool_invoked="get_order"),
                         "input": "{\"id\":7}", "output": "Order 7 is paid."}},
         {"tool_event": {"metadata": {"ecosystem": "mcp", "method": "tools/list", "server_name": "crm"},
-                        "output": "[{\"input_schema\":{},\"name\":\"get_order\"}]"}},
+                        "output": "[{\"inputSchema\":{},\"name\":\"get_order\"}]"}},
     ], key=lambda c: json.dumps(c, sort_keys=True))
 
 

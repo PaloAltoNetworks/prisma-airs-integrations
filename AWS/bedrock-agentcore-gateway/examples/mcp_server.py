@@ -3,7 +3,8 @@ Example MCP server target for an Amazon Bedrock AgentCore Gateway: a minimal, st
 function URL with IAM authentication (AuthType AWS_IAM). The gateway signs its calls with its execution role
 (credential provider GATEWAY_IAM_ROLE, IAM service "lambda"); nothing is public.
 
-It answers with JSON only (no streaming) and serves the MCP result types the interceptor reads:
+It answers in JSON, or with EXAMPLE_ANSWER_SSE=1 as an event stream (which is what servers built with the MCP SDKs do by
+default), and serves the MCP result types the interceptor reads:
 
     tools      fetch_page (text), report (structuredContent beside its JSON text), snapshot (an image block next to a
                text block), attach (an embedded resource)
@@ -11,8 +12,8 @@ It answers with JSON only (no streaming) and serves the MCP result types the int
     resources  memo://meeting and memo://handover (text), files://logo (a PNG blob)
 
 Some canned answers hold a prompt injection on request (poison=true, the triage prompt, the handover memo), so the
-live checks can show them blocked. Set EXAMPLE_POISONED_TOOL_LIST=1 to add a tool whose description holds one: the
-whole tool list is then blocked for every client, so only run the tool-list check while it is set.
+live checks can show them blocked. Set EXAMPLE_POISONED_TOOL_LIST=1 to add a tool whose description holds one: every
+client then gets the list without it (with PRISMA_AIRS_ON_BLOCKED_TOOL=block, no list at all).
 """
 import base64
 import json
@@ -147,4 +148,7 @@ def handler(event, context):
         answer = handle(message) if isinstance(message, dict) else _error(None, -32600, "invalid request")
     if answer is None:
         return {"statusCode": 202, "body": ""}
+    if os.environ.get("EXAMPLE_ANSWER_SSE") == "1":
+        return {"statusCode": 200, "headers": {"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
+                "body": "event: message\r\ndata: %s\r\n\r\n" % json.dumps(answer)}
     return {"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": json.dumps(answer)}

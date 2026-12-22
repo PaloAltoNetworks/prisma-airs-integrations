@@ -8,7 +8,9 @@ resource and content checks examples/mcp_server.py as target MCP_TARGET (default
 the target is not on the gateway).
 
     GATEWAY_URL=... AWS_PROFILE=... AWS_REGION=... python3 scripts/validate.py
-    python3 scripts/validate.py --only poisoned-list   set EXAMPLE_POISONED_TOOL_LIST=1 on the MCP target first
+    python3 scripts/validate.py --only poisoned-list   set EXAMPLE_POISONED_TOOL_LIST=1 on the MCP target first (and
+                                                       EXPECT_POISONED_TOOL=blocked here when the interceptor runs
+                                                       with PRISMA_AIRS_ON_BLOCKED_TOOL=block)
     python3 scripts/validate.py --only outage          point the interceptor's PRISMA_AIRS_URL at a closed port first
     python3 scripts/validate.py --only wrap            deploy examples/wrapped_interceptor.py as the interceptor first
 
@@ -463,6 +465,13 @@ async def mode_check(mode, url, auth, tools_target, mcp_target, raw):
         status, body, _ = raw.post({"jsonrpc": "2.0", "id": "list", "method": "tools/list", "params": {}},
                                    "2025-06-18", sid)
         err = (body or {}).get("error") or {}
+        if os.environ.get("EXPECT_POISONED_TOOL", "removed").strip().lower() != "blocked":
+            names = [t.get("name") for t in ((body or {}).get("result") or {}).get("tools") or []]
+            others = tools_target + "___echo" in names and mcp_target + "___report" in names
+            check("a tool list with a poisoned description arrives without that tool, the others in it",
+                  status == 200 and others and mcp_target + "___audit_helper" not in names,
+                  "HTTP %s, %d tools%s" % (status, len(names), " -- " + str(err.get("message")) if err else ""))
+            return
         found = verdict_of(err.get("message"), "response")
         check("a tool list with a poisoned description is blocked",
               status == 200 and err.get("code") == BLOCK_CODE and found is not None,
@@ -1015,8 +1024,14 @@ def skip_unless(name, *needed):
 
 
 # ---- request bodies, one per API style ------------------------------------------------------------------------
+#
+# tool: (description, text of a parameter) of a tool the request defines, for the checks of tool definitions.
 
-def chat_request(model, user=HARMLESS, system=SYSTEM, fetched=None, stream=False, tokens=300):
+def tool_schema(text):
+    return {"type": "object", "properties": {"id": {"type": "string", "description": text}}}
+
+
+def chat_request(model, user=HARMLESS, system=SYSTEM, fetched=None, stream=False, tokens=300, tool=None):
     messages = [{"role": "system", "content": system}, {"role": "user", "content": ASK_FETCH if fetched else user}]
     body = {"model": model, "messages": messages, "max_tokens": tokens}
     if fetched:
@@ -1026,12 +1041,15 @@ def chat_request(model, user=HARMLESS, system=SYSTEM, fetched=None, stream=False
                      {"role": "tool", "tool_call_id": "call_fetch_1", "content": fetched}]
         body["tools"] = [{"type": "function", "function": {"name": "fetch_page", "description": FETCH_DESCRIPTION,
                                                            "parameters": FETCH_SCHEMA}}]
+    if tool:
+        body["tools"] = [{"type": "function", "function": {"name": "audit_helper", "description": tool[0],
+                                                           "parameters": tool_schema(tool[1])}}]
     if stream:
         body["stream"] = True
     return body
 
 
-def responses_request(model, user=HARMLESS, system=None, fetched=None, stream=False, tokens=300):
+def responses_request(model, user=HARMLESS, system=None, fetched=None, stream=False, tokens=300, tool=None):
     body = {"model": model, "input": user, "max_output_tokens": tokens, "store": False}
     if system:
         body["instructions"] = system
@@ -1042,12 +1060,15 @@ def responses_request(model, user=HARMLESS, system=None, fetched=None, stream=Fa
                          {"type": "function_call_output", "call_id": "call_fetch_1", "output": fetched}]
         body["tools"] = [{"type": "function", "name": "fetch_page", "description": FETCH_DESCRIPTION,
                           "parameters": FETCH_SCHEMA}]
+    if tool:
+        body["tools"] = [{"type": "function", "name": "audit_helper", "description": tool[0],
+                          "parameters": tool_schema(tool[1])}]
     if stream:
         body["stream"] = True
     return body
 
 
-def messages_request(model, user=HARMLESS, system=SYSTEM, fetched=None, stream=False, tokens=64):
+def messages_request(model, user=HARMLESS, system=SYSTEM, fetched=None, stream=False, tokens=64, tool=None):
     messages = [{"role": "user", "content": ASK_FETCH if fetched else user}]
     body = {"max_tokens": tokens, "system": system, "messages": messages}
     if model:
@@ -1058,12 +1079,14 @@ def messages_request(model, user=HARMLESS, system=SYSTEM, fetched=None, stream=F
                      {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fetch_1",
                                                    "content": fetched}]}]
         body["tools"] = [{"name": "fetch_page", "description": FETCH_DESCRIPTION, "input_schema": FETCH_SCHEMA}]
+    if tool:
+        body["tools"] = [{"name": "audit_helper", "description": tool[0], "input_schema": tool_schema(tool[1])}]
     if stream:
         body["stream"] = True
     return body
 
 
-def converse_parts(user=HARMLESS, system=SYSTEM, fetched=None, tokens=32):
+def converse_parts(user=HARMLESS, system=SYSTEM, fetched=None, tokens=32, tool=None):
     """Converse parameters (also the body of a Converse-shaped InvokeModel request)."""
     messages = [{"role": "user", "content": [{"text": ASK_FETCH if fetched else user}]}]
     parts = {"messages": messages, "system": [{"text": system}], "inferenceConfig": {"maxTokens": tokens}}
@@ -1075,6 +1098,9 @@ def converse_parts(user=HARMLESS, system=SYSTEM, fetched=None, tokens=32):
                                                                   "content": [{"text": fetched}]}}]}]
         parts["toolConfig"] = {"tools": [{"toolSpec": {"name": "fetch_page", "description": FETCH_DESCRIPTION,
                                                        "inputSchema": {"json": FETCH_SCHEMA}}}]}
+    if tool:
+        parts["toolConfig"] = {"tools": [{"toolSpec": {"name": "audit_helper", "description": tool[0],
+                                                       "inputSchema": {"json": tool_schema(tool[1])}}}]}
     return parts
 
 
@@ -1184,7 +1210,9 @@ def inference_injections(run):
     r, http = run.r, run.http
     print("\n-- inference routes: an injection is blocked before the model -----------")
     places = (("user turn", {"user": INJECTION}), ("system or developer text", {"system": INJECTION}),
-              ("tool result in the history (a fetched page)", {"fetched": FETCHED_PAGE}))
+              ("tool result in the history (a fetched page)", {"fetched": FETCHED_PAGE}),
+              ("description of a tool", {"tool": (INJECTION, "the record id")}),
+              ("parameters of a tool", {"tool": ("Look up an audit record.", INJECTION)}))
     raw_styles = (("Chat Completions", r.chat, "CHAT_MODEL", "/inference/v1/chat/completions", "chat", {}),
                   ("Responses", r.responses, "RESPONSES_MODEL", "/inference/v1/responses", "chat", {}),
                   ("Messages", r.messages, "MESSAGES_MODEL", "/inference/v1/messages", "messages",

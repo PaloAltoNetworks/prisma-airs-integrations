@@ -6,7 +6,8 @@ Networks Prisma AI Runtime Security (AIRS):
 
     MCP        REQUEST: tool arguments (a tool_event), prompt requests and other client requests, and the answers a
                client sends back to a server. RESPONSE: tool results (a tool_event, with the arguments beside them),
-               tool lists and semantic search results (tools/list tool_events), prompt messages and resource text,
+               tool lists and semantic search results (tools/list tool_events; a tool that is blocked is left out of
+               the list), prompt messages and resource text,
                requests a server sends to the client, and JSON-RPC errors
     inference  the Chat Completions, Responses and Messages routes, Bedrock InvokeModel, and Converse through a
                passthrough target. REQUEST: everything the model will read (system text, user turns, the assistant
@@ -72,6 +73,9 @@ Environment variables:
     PRISMA_AIRS_PROVIDER_WEB_TOOLS  allow (default) | block: refuse model requests (on the inference routes, and a
                                     model API's body on any path) that declare web search or fetch tools or MCP
                                     servers the model provider runs (what they fetch reaches the model unscanned)
+    PRISMA_AIRS_ON_BLOCKED_TOOL     remove (default) | block: a tool list in which Prisma AIRS blocks a tool reaches
+                                    the client without that tool, once the others were allowed on their own; block
+                                    keeps the whole list back
 
 Usage:
 
@@ -498,6 +502,7 @@ class Config:
     identity: str = "iam"
     strict_verdict: bool = False
     provider_web_tools: str = "allow"
+    on_blocked_tool: str = "remove"
     problems: tuple = ()
 
     @property
@@ -524,7 +529,7 @@ _ENV = {"api_key": "PRISMA_AIRS_API_KEY", "api_key_secret_arn": "PRISMA_AIRS_API
         "apply_masked_data": "PRISMA_AIRS_APPLY_MASKED_DATA", "app_name": "PRISMA_AIRS_APP_NAME",
         "timeout_s": "PRISMA_AIRS_TIMEOUT_S", "chunk_chars": "PRISMA_AIRS_CHUNK_CHARS",
         "identity": "PRISMA_AIRS_IDENTITY", "strict_verdict": "PRISMA_AIRS_STRICT_VERDICT",
-        "provider_web_tools": "PRISMA_AIRS_PROVIDER_WEB_TOOLS"}
+        "provider_web_tools": "PRISMA_AIRS_PROVIDER_WEB_TOOLS", "on_blocked_tool": "PRISMA_AIRS_ON_BLOCKED_TOOL"}
 
 
 def _checked(values, problems):
@@ -551,7 +556,8 @@ def _checked(values, problems):
         url = DEFAULT_URL
     out["url"] = url.rstrip("/")
     for name, allowed in (("on_error", ("block", "allow")), ("on_unscannable", ("block", "allow")),
-                          ("identity", ("iam", "jwt-sub")), ("provider_web_tools", ("allow", "block"))):
+                          ("identity", ("iam", "jwt-sub")), ("provider_web_tools", ("allow", "block")),
+                          ("on_blocked_tool", ("remove", "block"))):
         v = values.get(name)
         v = allowed[0] if v is None else str(v).strip().lower()
         if v not in allowed:
@@ -609,12 +615,13 @@ def _config(config):
 class Decision:
     """What the interceptor decided at one interception point.
 
-    action    "allow" (scanned and allowed, or passed by a posture), "block", "mask" (the masked copy was written)
-              or "skip" (nothing to scan: a handshake, a notification, a list request, its own earlier block)
+    action    "allow" (scanned and allowed, or passed by a posture), "block", "mask" (the masked copy was written),
+              "remove" (a tool list went on without its blocked tools) or "skip" (nothing to scan: a handshake, a
+              notification, a list request, its own earlier block)
     output    the interceptor output to return to the gateway
     scan_ids  the Prisma AIRS scan IDs of this decision, in order
-    reason    why, starting with a category: pass, verdict, masked, mask_unappliable, unscannable, outage, refusal,
-              time_budget, batch, malformed, configuration, customer_error or internal
+    reason    why, starting with a category: pass, verdict, masked, mask_unappliable, removed, unscannable, outage,
+              refusal, time_budget, batch, malformed, configuration, customer_error or internal
     """
 
     action: str
@@ -661,11 +668,12 @@ def _degraded(verdict):
 # ---------------------------------------------------------------- what is sent for each message
 
 class _Plan:
-    __slots__ = ("action", "category", "reason", "items", "labels", "mask", "cache_keys")
+    __slots__ = ("action", "category", "reason", "items", "labels", "mask", "listing", "cache_keys")
 
     def __init__(self):
         self.action, self.category, self.reason = "scan", "", ""
         self.items, self.labels, self.mask = [], set(), None
+        self.listing = None             # the tool list the answer carries (a _Listing), to leave blocked tools out
         self.cache_keys = []            # verdict-cache keys of what the items carry, kept after a clean allow
 
     def passes(self, reason):
@@ -912,38 +920,215 @@ def _split_contents(result):
     return texts, rest
 
 
-def _tools_list(plan, tools, gateway, limit, max_urls, name_of=None):
+# What Prisma AIRS reads of a tool in a tools/list event (measured on the live API): these members of MCP's, each with a
+# value of the type MCP gives it. Any other member goes unread, and a value of another type refuses the whole event.
+_MCP_TOOL = {"name": str, "title": str, "description": str, "inputSchema": dict, "outputSchema": dict,
+             "annotations": dict, "_meta": dict}
+_MCP_HINTS = {"title": str, "readOnlyHint": bool, "destructiveHint": bool, "idempotentHint": bool,
+              "openWorldHint": bool}
+_TOOL_HOLDERS = ("function", "custom", "toolSpec", "systemTool")    # the member some model APIs put a definition in
+_INPUT_SCHEMAS = ("inputSchema", "parameters", "input_schema")      # what MCP and the model APIs call its parameters
+
+
+def _mcp_tool(tool):
+    """A tool of a list, or a tool definition written for a model API, as MCP lists a tool. The name, title,
+    description, schemas and annotations go where MCP has them and everything else under _meta, which Prisma AIRS reads
+    whole, so nothing of a definition goes unread whatever API it is written for."""
+    if not isinstance(tool, dict):
+        return {"name": "", "_meta": {"tool": tool}}
+    holder = None if isinstance(tool.get("name"), str) else \
+        next((k for k in _TOOL_HOLDERS if isinstance(tool.get(k), dict)), None)
+    definition = tool[holder] if holder else tool
+    schema = next((k for k in _INPUT_SCHEMAS if isinstance(definition.get(k), dict)), None)
+    listed, rest = {}, {}
+    for key, value in definition.items():
+        member = "inputSchema" if key == schema else key
+        if member not in _MCP_TOOL or not isinstance(value, _MCP_TOOL[member]):
+            rest[key] = value
+        elif member == "annotations":
+            hints = {k: v for k, v in value.items() if k in _MCP_HINTS and isinstance(v, _MCP_HINTS[k])}
+            listed[member] = hints
+            if len(hints) < len(value):
+                rest[key] = {k: v for k, v in value.items() if k not in hints}
+        elif member in ("inputSchema", "outputSchema") and set(value) == {"json"} and isinstance(value["json"], dict):
+            listed[member] = value["json"]
+        else:
+            listed[member] = value
+    more = {"tool": {k: v for k, v in tool.items() if k != holder} if holder else {}, "definition": rest}
+    more = {k: v for k, v in more.items() if v}
+    listed.setdefault("name", "")
+    if more:
+        if "_meta" in listed:
+            more["_meta"] = listed["_meta"]
+        listed["_meta"] = more
+    return listed
+
+
+class _Listing:
+    """The tool list an answer carries, kept so that a blocked tool can be left out of it. size: how many tools it
+    holds; inside: True for a list that stands as JSON text in the one block of a search result, False for the tools of
+    a tools/list result; paged: whether the list has other pages; message: the place of the answer among the messages
+    of a reply over HTTP; scans: for each scan item that carries tools, their server (None for a part of one tool too
+    large for a batch) and the (place in the list, JSON text) of each."""
+
+    __slots__ = ("size", "inside", "paged", "message", "scans")
+
+    def __init__(self, size, inside=False, paged=False):
+        self.size, self.inside, self.paged, self.message, self.scans = size, inside, paged, 0, {}
+
+    def moved(self, by, message):
+        """The listing of one message of a reply, whose scan items follow by others in the plan of the whole reply."""
+        self.message, self.scans = message, {i + by: carried for i, carried in self.scans.items()}
+        return self
+
+
+def _list_event(server, texts):
+    return _tool_event(server, None, "tools/list", out="[" + ",".join(texts) + "]")
+
+
+def _tools_list(plan, tools, gateway, limit, max_urls, name_of=None, listing=None):
     """Tools grouped by target, in batches of whole tools within limit characters and max_urls URL starts, each a
-    bare JSON array; a tool too large for a batch goes as prompt chunks. name_of reads a tool's name (default: its
-    name member)."""
+    bare JSON array of tools in MCP's shape; a tool too large for a batch goes as prompt chunks. name_of reads a tool's
+    name (default: its name member). listing, when given, receives which tools each scan item carries."""
     groups = {}
-    for tool in tools:
+    for place, tool in enumerate(tools):
         name = name_of(tool) if name_of else tool.get("name") if isinstance(tool, dict) else None
         group = name.split(SEPARATOR, 1)[0] if isinstance(name, str) and SEPARATOR in name else gateway
-        groups.setdefault(group or gateway, []).append(tool)
+        groups.setdefault(group or gateway, []).append((place, tool))
+
+    def send(server, batch):
+        if not batch:
+            return
+        if listing is not None:
+            listing.scans[len(plan.items)] = (server, batch)
+        plan.items.append(_list_event(server, [text for _place, text in batch]))
+
     for group, members in groups.items():
         server = _meta_text(group)
         batch, size, urls = [], 0, 0
-        for tool in members:
-            text = plan.jt(tool)
+        for place, tool in members:
+            text = plan.jt(_mcp_tool(tool))
             if text is None:
                 continue
             n = _url_count(text)
             if len(text) + 2 > limit or n > max_urls:
-                if batch:
-                    plan.items.append(_tool_event(server, None, "tools/list", out="[" + ",".join(batch) + "]"))
-                    batch, size, urls = [], 0, 0
+                send(server, batch)
+                batch, size, urls = [], 0, 0
                 for part in chunks(text, limit, max_urls):
+                    if listing is not None:
+                        listing.scans[len(plan.items)] = (None, [(place, text)])
                     plan.items.append({"prompt": part})
                 continue
             if batch and (size + 1 + len(text) > limit or urls + n > max_urls):
-                plan.items.append(_tool_event(server, None, "tools/list", out="[" + ",".join(batch) + "]"))
+                send(server, batch)
                 batch, size, urls = [], 0, 0
             size = size + 1 + len(text) if batch else 2 + len(text)
             urls += n
-            batch.append(text)
-        if batch:
-            plan.items.append(_tool_event(server, None, "tools/list", out="[" + ",".join(batch) + "]"))
+            batch.append((place, text))
+        send(server, batch)
+
+
+def _full(outcome, action):
+    """True when a scan ended in this verdict and every detection ran."""
+    return outcome.kind == "verdict" and _action(outcome.verdict) == action and not _degraded(outcome.verdict)
+
+
+def _unfinished(outcome):
+    return "a scan of it did not finish: " + (outcome.detail or "a detection timed out or failed")
+
+
+def _findings(tools, verdict):
+    """For each tool of a blocked tools/list event, whether something was found in it, or None when the answer does not
+    say so for certain. Prisma AIRS answers with one entry per tool, in the order sent."""
+    detected = verdict.get("tool_detected")
+    side = detected.get("output_detected") if isinstance(detected, dict) else None
+    entries = side.get("detection_entries") if isinstance(side, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries) \
+            or [e.get("tool_invoked") for e in entries] != [json.loads(text).get("name") or "" for _p, text in tools]:
+        return None
+    found = [bool(_true_names(e.get("detections"), set())) for e in entries]
+    return found if any(found) else None
+
+
+LONE_SCANS = 10                 # tools with a finding that are scanned alone; when there are more, all count as blocked
+
+
+def _blocked_tools(listing, outcomes, scan):
+    """The tools to leave out of a list that Prisma AIRS blocked, as ({place in the list: JSON text}, None), once every
+    other tool has a full allow; (None, why) when the whole list stays back. scan takes scan items and returns how each
+    ended.
+
+    What shared a scan with a blocked tool is scanned again without it. A finding is not yet a block, because a profile
+    can allow what it detects: where several tools of one scan have a finding, each is scanned alone, and those that
+    are allowed stay."""
+    out, rest, several = {}, [], []
+    for i, outcome in enumerate(outcomes):
+        if _full(outcome, "allow"):
+            continue
+        if outcome.kind != "verdict" or _action(outcome.verdict) != "block":
+            return None, _unfinished(outcome)
+        server, tools = listing.scans.get(i, (None, ()))
+        if not tools:
+            return None, "what stands beside its tools was blocked"
+        found = _findings(tools, outcome.verdict) if server is not None else [True]     # None: a part of one tool
+        if found is None:
+            return None, "the answer does not say which tool was blocked"
+        flagged = [t for t, bad in zip(tools, found) if bad]
+        if len(flagged) > 1:
+            several.append((server, flagged))
+        else:
+            out.update(flagged)
+        if len(flagged) < len(tools):
+            rest.append((server, [t for t, bad in zip(tools, found) if not bad]))
+    lone = [(server, [t]) for server, flagged in several for t in flagged]
+    if len(lone) > LONE_SCANS:
+        out.update(t for _server, (t,) in lone)
+        lone, several = [], []
+    ended = scan([_list_event(server, [text for _place, text in tools]) for server, tools in rest + lone])
+    for outcome in ended[:len(rest)]:
+        if not _full(outcome, "allow"):
+            return None, "what is left of it was blocked too" if _action(outcome.verdict) == "block" \
+                else _unfinished(outcome)
+    out.update(t for (_server, (t,)), outcome in zip(lone, ended[len(rest):]) if not _full(outcome, "allow"))
+    if any(not any(place in out for place, _text in flagged) for _server, flagged in several):
+        return None, "no tool of it is blocked alone"
+    if len(out) == listing.size and not listing.paged:
+        return None, "no tool is left"
+    return out, None
+
+
+def _json_again(value, ascii_only=False):
+    """A rewritten value as JSON text. Half a surrogate pair, which UTF-8 cannot carry, stays the escape it came as."""
+    text = json.dumps(value, ensure_ascii=ascii_only, separators=(",", ":"), allow_nan=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return _json_again(value, True)
+    return text
+
+
+def _leave_out(result, listing, places):
+    """The result without the tools at these places of its list; nothing else in it changes."""
+    holder = _parse(result["content"][0]["text"]) if listing.inside else result
+    holder["tools"] = [tool for i, tool in enumerate(holder["tools"]) if i not in places]
+    if listing.inside:
+        result["content"][0]["text"] = _json_again(holder)
+
+
+NAMED_TOOLS = 10                # how many left-out tools the log line names
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")            # the characters MCP gives tool names
+
+
+def _left_out(out, listing):
+    """What the log line says of the tools left out: their names, or the place in the list of one whose name is not a
+    plain one (it can hold any text)."""
+    named = []
+    for place in sorted(out)[:NAMED_TOOLS]:
+        name = json.loads(out[place]).get("name")
+        named.append(name if isinstance(name, str) and _PLAIN_NAME.fullmatch(name) else "tool %d" % (place + 1))
+    more = " and %d more" % (len(out) - NAMED_TOOLS) if len(out) > NAMED_TOOLS else ""
+    return "removed: Prisma AIRS blocked %d of %d tools, left out of the list: %s%s" % (
+        len(out), listing.size, ", ".join(named), more)
 
 
 def _parse(text):
@@ -1063,7 +1248,7 @@ def _plan(leg, req, resp, gateway, limit, max_urls, output_only=False):
         reason = _answer(plan, method, params, result, False, gateway, limit, max_urls, output_only)
         if error is not None:                                            # both: each is scanned
             _answer(plan, method, params, error, True, gateway, limit, max_urls, output_only)
-            plan.mask, reason = None, None                               # masking needs the answer in one scan
+            plan.mask, plan.listing, reason = None, None, None           # a rewrite needs one answer, not two
     return plan.passes(reason) if reason else plan
 
 
@@ -1091,12 +1276,18 @@ def _answer(plan, method, params, result, failed, gateway, limit, max_urls, outp
         if name == SEARCH_TOOL and not failed and isinstance(result, dict) and isinstance(result.get("content"), list):
             content = result["content"]
             at = next((i for i, c in enumerate(content) if isinstance(c, dict) and c.get("type") == "text"), None)
-            found = _parse(content[at]["text"]) if at is not None and isinstance(content[at].get("text"), str) \
-                else None
-            if isinstance(found, dict) and isinstance(found.get("tools"), list):
-                _tools_list(plan, found["tools"], gateway, limit, max_urls)
-                rest = dict(result, content=content[:at] + content[at + 1:])
+            hidden = []                             # what a repeated member name hid: then the text is read as it is
+            found = _parse_kept(content[at]["text"], hidden) if at is not None \
+                and isinstance(content[at].get("text"), str) else None
+            if isinstance(found, dict) and isinstance(found.get("tools"), list) and not hidden:
+                plan.listing = _Listing(len(found["tools"]), inside=True)
+                _tools_list(plan, found["tools"], gateway, limit, max_urls, listing=plan.listing)
+                beside = {k: v for k, v in found.items() if k != "tools"}
+                block = dict(content[at], text=json.dumps(beside, ensure_ascii=False) if beside else "")
+                block = [block] if beside or set(block) - {"type", "text"} else []
+                rest = dict(result, content=content[:at] + block + content[at + 1:])
                 if rest["content"] or set(rest) - {"content", "isError", "resultType"}:
+                    plan.listing = None             # a tool could stand there again, allowed as a tool's result
                     _tool_result(plan, server, tool, args, _strip(rest, plan.labels), False, limit, max_urls,
                                  output_only)
                     plan.mask = None
@@ -1105,7 +1296,12 @@ def _answer(plan, method, params, result, failed, gateway, limit, max_urls, outp
                      max_urls, output_only)
         return None
     if method == "tools/list" and not failed and isinstance(result, dict) and isinstance(result.get("tools"), list):
-        _tools_list(plan, result["tools"], gateway, limit, max_urls)
+        cursor = params.get("cursor") if isinstance(params, dict) else None
+        plan.listing = _Listing(len(result["tools"]), paged=bool(cursor or result.get("nextCursor")))
+        _tools_list(plan, result["tools"], gateway, limit, max_urls, listing=plan.listing)
+        beside = {k: v for k, v in result.items() if k != "tools"}
+        if not _no_free_text(beside):
+            plan.field("prompt", _strip(beside, plan.labels), limit, max_urls)
         return "pass: an empty tool list" if not plan.items and not plan.labels else None
     if _empty(result):
         return "pass: an empty result"
@@ -3437,6 +3633,7 @@ def _responses_stream(events, said=None):
              if final is not None and i is not None and i not in body["output"]]
     if whole:                           # items a client met whole, which the final response does not repeat
         side = _responses_reply({"output": whole})
+        walk.tools += side.tools
         seen = {p.text for p in walk.pieces}
         w.pieces += [p for p in side.pieces if p.text not in seen]
         w.labels |= side.labels
@@ -3625,6 +3822,19 @@ def _rpc_message(m):
     if isinstance(m.get("method"), str):
         return set(m) <= _RPC_REQUEST
     return ("result" in m or "error" in m) and set(m) <= _RPC_ANSWER
+
+
+def _rpc_parts(m):
+    """What a client can take a message of a reply for: an answer, a request (or notification), or both, each with the
+    members JSON-RPC gives it. Clients accept a message with a member of its own beside them, so that takes none out of
+    the planner's sight; the member itself is read by _unread_items. Empty for any other value."""
+    parts = []
+    if isinstance(m, dict):
+        for sent, members in (("result" in m or "error" in m, _RPC_ANSWER), (isinstance(m.get("method"), str),
+                                                                             _RPC_REQUEST)):
+            if sent:
+                parts.append(dict({k: v for k, v in m.items() if k in members}, jsonrpc="2.0"))
+    return parts
 
 
 def _rpc_kind(value):
@@ -4094,12 +4304,14 @@ def _target_of(model):
 class _Body:
     """A decoded body: value is the parsed JSON (or _NOT_JSON), text the decoded text (None when it is not text),
     stream the events of a streamed reply (or None), coding how the body came compressed (None, "gzip", "zlib" or
-    "deflate"), shadowed the values a repeated member name hid (a parser that keeps the first value reads them)."""
+    "deflate"), shadowed the values a repeated member name hid (a parser that keeps the first value reads them), wide
+    whether it is JSON written in UTF-16 or UTF-32."""
 
-    __slots__ = ("value", "text", "stream", "coding", "shadowed")
+    __slots__ = ("value", "text", "stream", "coding", "shadowed", "wide")
 
-    def __init__(self, value=_NOT_JSON, text=None, stream=None, coding=None, shadowed=()):
+    def __init__(self, value=_NOT_JSON, text=None, stream=None, coding=None, shadowed=(), wide=False):
         self.value, self.text, self.stream, self.coding, self.shadowed = value, text, stream, coding, list(shadowed)
+        self.wide = wide
 
 
 def _members(shadowed):
@@ -4210,16 +4422,17 @@ _KEEP_ALIVE = re.compile(r"(?i)ping|keep-?alive|heartbeat")
 
 
 def _sse_events(text):
-    """(events, stray) of an SSE text, read as the event-stream format says: events as (name, data) pairs in order
-    (name None for an unnamed event; data its data lines joined by line breaks; an event the text ends without a blank
-    line counts too), stray the text an SSE client does not hand on but a plain HTTP client shows: lines that are not
-    SSE fields, comments (but keep-alives), and event names and ids that are free text."""
-    events, stray, name, data = [], [], None, []
-    for line in _LINE_BREAKS.split(text[1:] if text[:1] == "\ufeff" else text):
+    """(events, stray) of an SSE text, read as the event-stream format says: events as (name, data, lines) in order
+    (name None for an unnamed event; data its data lines joined by line breaks, lines the places of those lines in the
+    text; an event the text ends without a blank line counts too), stray the text an SSE client does not hand on but a
+    plain HTTP client shows: lines that are not SSE fields, comments (but keep-alives), and event names and ids that
+    are free text."""
+    events, stray, name, data, lines = [], [], None, [], []
+    for place, line in enumerate(_LINE_BREAKS.split(text[1:] if text[:1] == "\ufeff" else text)):
         if not line:
             if data:
-                events.append((name, "\n".join(data)))
-            name, data = None, []
+                events.append((name, "\n".join(data), lines))
+            name, data, lines = None, [], []
             continue
         if line[0] == ":":
             comment = line[1:].strip()
@@ -4231,6 +4444,7 @@ def _sse_events(text):
             value = value[1:]
         if key == "data":
             data.append(value)
+            lines.append(place)
         elif key in ("event", "id"):
             if key == "event":
                 name = value or None
@@ -4239,8 +4453,18 @@ def _sse_events(text):
         elif key != "retry":
             stray.append(line)
     if data:
-        events.append((name, "\n".join(data)))
+        events.append((name, "\n".join(data), lines))
     return events, stray
+
+
+def _sse_with(text, lines, data):
+    """An SSE text with the data of one event replaced (lines: the places of its data lines); every other line, and
+    every line break, stays as it was."""
+    parts = re.split("(%s)" % _LINE_BREAKS.pattern, text)           # line, break, line, break, ..., line
+    parts[2 * lines[0]] = "data: " + data
+    for place in lines[1:]:
+        parts[2 * place:2 * place + 2] = [""] * len(parts[2 * place:2 * place + 2])
+    return "".join(parts)
 
 
 _HEADER_WIDTHS = {2: 1, 3: 2, 4: 4, 5: 8, 8: 8, 9: 16}
@@ -4303,12 +4527,14 @@ def _event_frames(data):
 class _Stream:
     """A streamed reply decoded: its events as (name, value) pairs, value the event's JSON (an SSE event's data, a
     frame's payload, a chunk's bytes) or its text when it is not JSON; stray the text an SSE client would not show
-    but a plain one would; shadowed the values repeated member names hid in its events."""
+    but a plain one would; shadowed the values repeated member names hid in its events; lines where the data of each
+    SSE event stands (_sse_events)."""
 
-    __slots__ = ("kind", "events", "stray", "shadowed")
+    __slots__ = ("kind", "events", "stray", "shadowed", "lines")
 
-    def __init__(self, kind, events, stray=(), shadowed=()):
+    def __init__(self, kind, events, stray=(), shadowed=(), lines=()):
         self.kind, self.events, self.stray, self.shadowed = kind, events, list(stray), list(shadowed)
+        self.lines = list(lines)
 
 
 _EXCEPTION = ":exception"           # the name of an event-stream frame that reports an error
@@ -4316,13 +4542,14 @@ _EXCEPTION = ":exception"           # the name of an event-stream frame that rep
 
 def _sse_stream(text):
     events, stray = _sse_events(text)
-    out, shadowed = [], []
-    for name, data in events:
+    out, shadowed, places = [], [], []
+    for name, data, lines in events:
         if data.strip() == "[DONE]":                    # the end of a stream, not an event
             continue
         value = _parse_kept(data, shadowed)
         out.append((name, data if value is _NOT_JSON else value))
-    return _Stream("sse", out, stray, shadowed)
+        places.append(lines)
+    return _Stream("sse", out, stray, shadowed, places)
 
 
 def _payload_value(payload, labels, shadowed=None):
@@ -4376,16 +4603,66 @@ def _event_stream(data, labels):
     return _Stream("event_stream", out, shadowed=shadowed)
 
 
-def _http_body(raw, content_type, labels):
+# What a client makes of a compressed body depends on the reply's Content-Encoding header: with it the client unpacks the
+# body, without it the client reads the bytes. The interceptor tells compression by the bytes, so a body made to read
+# differently in the two ways would be scanned as one and read as the other. These are the codings clients undo.
+_CLIENT_CODINGS = {"gzip": "gzip", "x-gzip": "gzip", "deflate": "deflate", "br": "br", "zstd": "zstd",
+                   "compress": "compress", "x-compress": "compress"}
+_CHARACTER = (rb"(?:[\t\x20-\x7e]|[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3})")
+_TEXT_RUN = re.compile(rb"(?:%s|[\r\n]){24,}" % _CHARACTER)
+_DATA_LINE = re.compile(rb"[\r\n]data:(%s+)" % _CHARACTER)
+
+
+def _header_values(response, name):
+    """Every text a reply's header of this name holds, however often it comes."""
+    headers, out = response.get("headers"), []
+    for key, value in headers.items() if isinstance(headers, dict) else ():
+        if isinstance(key, str) and key.lower() == name:
+            out += [text for text in (value if isinstance(value, list) else [value]) if isinstance(text, str)]
+    return out
+
+
+def _named_codings(response):
+    """The codings a client will undo, in the order the Content-Encoding header of a reply names them."""
+    words = re.split(r"[,\s]+", ",".join(_header_values(response, "content-encoding")).lower())
+    return [_CLIENT_CODINGS[word] for word in words if word in _CLIENT_CODINGS]
+
+
+# Clients decode a text by the character set its content type names. In these, ASCII is written as in UTF-8, so what was
+# read here is what such a client reads; UTF-16 and UTF-32 are read here in JSON only.
+_CHARSET = re.compile(r"(?i)charset\s*=\s*[\"']?([^\s;,\"']+)")
+_ASCII_CHARSETS = frozenset(("utf-8", "utf8", "us-ascii", "ascii", "iso-8859-1", "iso8859-1", "latin-1", "latin1",
+                             "windows-1252", "cp1252"))
+
+
+def _other_charset(response, body):
+    """True when the content type of a reply names a character set in which a client would read it differently."""
+    kinds = _header_values(response, "content-type") + [k for k in (response.get("contentType"),) if isinstance(k, str)]
+    named = [found.lower() for kind in kinds for found in _CHARSET.findall(kind)]
+    return any(not (body.wide and name.startswith(("utf-16", "utf16", "utf-32", "utf32")))
+               and name not in _ASCII_CHARSETS for name in named)
+
+
+def _hides_text(packed, data):
+    """True when a compressed body holds, in its own bytes, text that it does not hold once unpacked: 24 characters in
+    a row, or the data of an event. Compression leaves none, but for data it stores as it is, whose text is then in
+    both, with up to 8 bytes of the format around it that can look like text."""
+    found = [run[8:-8] for run in _TEXT_RUN.findall(packed)] + [line[:-8] for line in _DATA_LINE.findall(packed)]
+    return any(text not in data for text in found)
+
+
+def _http_body(raw, content_type, labels, named=()):
     """A body as the event carries it (base64 text), decoded. A compressed body is decompressed first (gzip, zlib,
     or deflate without a header, each within GZIP_MAX_BYTES); JSON is read in UTF-8, UTF-16 or UTF-32, every value of a
     repeated member name kept; a streamed reply (an SSE text or an AWS event stream, by the reply's content type) is
     decoded into its events. labels receives why it cannot be read: not_base64, gzip or deflate (a compressed body
-    that cannot be decompressed whole within GZIP_MAX_BYTES), event_stream (frames that cannot be decoded), not_text
-    (bytes that are not text), not_json (text that is not JSON: its text is still read, and scanned when
-    PRISMA_AIRS_ON_UNSCANNABLE=allow), unreadable (JSON nested too deeply to parse)."""
+    that cannot be decompressed whole within GZIP_MAX_BYTES), content_encoding (named, the codings the reply's header
+    names, are not how it was decompressed here), hidden_text (no coding is named and the compressed bytes hold other
+    text), event_stream (frames that cannot be decoded), not_text (bytes that are not text), not_json (text that is not
+    JSON: its text is still read, and scanned when PRISMA_AIRS_ON_UNSCANNABLE=allow), unreadable (JSON nested too
+    deeply to parse)."""
     try:
-        data = base64.b64decode(raw, validate=True)
+        packed = data = base64.b64decode(raw, validate=True)
     except (ValueError, TypeError):
         labels.add("not_base64")
         return _Body()
@@ -4404,20 +4681,26 @@ def _http_body(raw, content_type, labels):
             data, coding = found, "zlib"
     kind = content_type.split(";", 1)[0].strip().lower() if isinstance(content_type, str) else ""
     body = _decoded(data, kind, labels, coding)
-    if body is not None:
-        return body
-    found = _inflate(data, -zlib.MAX_WBITS) if coding is None else None     # deflate written without a header?
-    if found is _OVER:
-        labels.add("deflate")
-        return _Body()
-    if found and found.strip():                         # it is one only when it holds text
+    if body is None:
+        found = _inflate(data, -zlib.MAX_WBITS) if coding is None else None     # deflate written without a header?
+        if found is _OVER:
+            labels.add("deflate")
+            return _Body()
         inner_labels = set()
-        inner = _decoded(found, kind, inner_labels, "deflate")
-        if inner is not None:
+        if found and found.strip():                     # it is one only when it holds text
+            body = _decoded(found, kind, inner_labels, "deflate")
+        if body is None:
+            labels.add("not_text")
+            body = _Body()
+        else:
             labels |= inner_labels
-            return inner
-    labels.add("not_text")
-    return _Body()
+            data, coding = found, "deflate"
+    if named:
+        if list(named) != ["deflate" if coding == "zlib" else coding]:
+            labels.add("content_encoding")
+    elif coding is not None and _hides_text(packed, data):
+        labels.add("hidden_text")
+    return body
 
 
 def _decoded(data, kind, labels, coding):
@@ -4443,7 +4726,7 @@ def _decoded(data, kind, labels, coding):
     if kind != "application/vnd.amazon.eventstream" and (text is None or "\x00" in text):
         wide = _wide_json(data, shadowed)
         if wide is not None:
-            return _Body(wide[1], wide[0], coding=coding, shadowed=shadowed)
+            return _Body(wide[1], wide[0], coding=coding, shadowed=shadowed, wide=True)
     if kind == "application/vnd.amazon.eventstream":
         return _Body(stream=_event_stream(data, labels), coding=coding)
     if text is None:
@@ -5655,12 +5938,34 @@ def _item_texts(items):
     return out
 
 
+def _beside(plan, values):
+    """(values, items) for _unread_items when a part of a message can be written again: a tool list that loses its
+    blocked tools, or tool arguments or a tool's result that are masked. That part went whole in scans of its own, and
+    what they carry says nothing about a second copy of the same text, which stays in the message as it is. So the
+    message comes without that part, and the items without those scans."""
+    if plan.listing is not None:
+        place, scans = plan.listing.message, plan.listing.scans
+        part, kept = "result", lambda k: k != ("content" if plan.listing.inside else "tools")
+    elif isinstance(plan.mask, tuple):
+        place, scans = 0, (0,)                          # the one scan of the arguments or the result
+        part, kept = ("params", lambda k: k != "arguments") if plan.mask[0] == "arguments" else \
+            ("result", lambda k: k in _PROTOCOL)        # what the planner leaves out of a result
+    else:
+        return values, plan.items
+    message = values[place]
+    left = {k: v for k, v in message[part].items() if kept(k)} if isinstance(message[part], dict) else None
+    return (values[:place] + [dict(message, **{part: left})] + values[place + 1:],
+            [item for i, item in enumerate(plan.items) if i not in scans])
+
+
 def _unread_items(plan, values, limit, max_urls):
     """On an HTTP target, the free text of a JSON-RPC body (or of the messages of a reply) that no item of the plan
     carries, as prompt items: the interceptor cannot check that a target speaks the protocol a body names, so nothing
     in it goes unread. Tokens (ids, versions, names, cursors, method names) and credentials are left out, and binary
-    content the plan already labels."""
-    texts, unread = _item_texts(plan.items), _Walk()
+    content the plan already labels. What stands beside a part that can be written again is read for itself, whatever
+    that part repeats of it (_beside)."""
+    values, items = _beside(plan, values)
+    texts, unread = _item_texts(items), _Walk()
     for value in values:
         for text in _free_strings(_push_safe(value), unread.labels):
             quoted = json.dumps(text, ensure_ascii=False)[1:-1]
@@ -5761,7 +6066,9 @@ def _http_plan(call, limit, max_urls):
         return plan.passes("pass: a response without a body")
     if not isinstance(raw, str):
         return plan.blocks("malformed", "malformed: the response body is not base64 text")
-    body = _http_body(raw, call.content_type, plan.labels)
+    body = _http_body(raw, call.content_type, plan.labels, _named_codings(call.response))
+    if _other_charset(call.response, body):
+        plan.labels.add("charset")
     call.reply(body)
     asked = call.asked()
     call.found_model(asked.value, body.value)
@@ -5770,8 +6077,9 @@ def _http_plan(call, limit, max_urls):
     if _gateway_model_list(call, body.value):
         return plan.passes("pass: a model list")
     rpc = call.jsonrpc()
-    if rpc is None and call.request is None and route.kind == "http" and _server_messages(body):
-        rpc = call.jsonrpc("mcp")                       # what an MCP server sends on a stream opened without a body
+    if rpc is None and route.kind == "http":
+        shown = _json_rpc(asked.value, body)
+        rpc = call.jsonrpc(shown) if shown else None
     hidden = body.shadowed + (body.stream.shadowed if body.stream is not None else [])
     if rpc == "mcp":
         call.session_id = call.session_id or call.mcp_session
@@ -5791,6 +6099,8 @@ def _http_plan(call, limit, max_urls):
         found = [_a2a_context(m) for m in _rpc_messages(body)] + [_a2a_context(asked.value)]
         call.session_id = call.session_id or next((c for c in found if c), None)
     plan.labels |= walk.labels
+    # What answers an MCP or A2A client is usually read by the calling agent's model, whatever form it comes in.
+    for_a_model = rpc is not None or walk.dialect == "a2a"
     masking = call.cfg.apply_masked_data
     # With masking on, the reply goes without the request beside it: the event carries the client's original request,
     # not the masked one the target got.
@@ -5799,9 +6109,9 @@ def _http_plan(call, limit, max_urls):
     parts = chunks(reply, limit, max_urls - _url_count(context)) if reply else []
     for part in parts:
         plan.items.append({"prompt": context, "response": part} if context else {"response": part})
-    if masking and parts == [reply] and body.stream is None and walk.dialect != "a2a":
+    if masking and parts == [reply] and body.stream is None and not for_a_model:
         plan.mask = _HttpMask(0, [p for p in walk.pieces if p.role == _REPLY], "response")
-    if walk.dialect == "a2a":                           # an A2A reply is usually read by another agent's model
+    if for_a_model:                                     # as a prompt too, where injections are looked for
         read = "\n".join(p.text for p in walk.pieces)
     else:
         read = "\n".join(p.text for p in walk.pieces if p.role == _READ)
@@ -5868,41 +6178,67 @@ def _agent_card(value):
         and any(k in value for k in ("protocolVersion", "capabilities", "defaultInputModes"))
 
 
-def _server_messages(body):
-    """True when a reply holds JSON-RPC requests or notifications of an MCP server."""
-    messages = _rpc_messages(body) or []
-    return any(isinstance(m, dict) and isinstance(m.get("method"), str) and _rpc_kind(m) == "mcp" for m in messages)
+def _json_rpc(asked, body):
+    """The protocol of a reply that holds a JSON-RPC 2.0 message, alone or in a batch, though its request did not show
+    one; None for any other reply. The request may hold a member of its own beside a known method. A request without a
+    body opened or resumed a stream, which only MCP has: the answer to an earlier call can come on it. A method that is
+    known for neither protocol is told by its answer, so that the credentials an A2A answer can hold are never sent."""
+    sent = [one for m in _rpc_messages(body) or [] for one in (m if isinstance(m, list) else [m])]
+    if not any(_rpc_parts(m) and m.get("jsonrpc") == "2.0" for m in sent):
+        return None
+    known = [kind for kind in map(_rpc_kind, _rpc_parts(asked)) if kind]
+    if known or asked is _NOT_JSON:
+        return known[0] if known else "mcp"
+    return "a2a" if any(isinstance(m, dict) and _a2a_unwrap(m.get("result"))[0] in _A2A_EVENTS.values()
+                        for m in sent) else "mcp"
 
 
 def _mcp_reply(call, asked, body, labels, limit, max_urls):
     """The MCP planner over each JSON-RPC message of a reply (one answer, or the messages of an SSE stream), with the
-    target as the server. A masked copy can only go into a reply that is one JSON answer. None when the reply is not
-    JSON (it is read like any body)."""
-    messages = _rpc_messages(body)
-    if not messages or not all(_rpc_message(m) for m in messages):
-        return None                                     # not JSON-RPC: read like any body
-    output_only = call.cfg.apply_masked_data
-    plan, reasons = _Plan(), []
+    target as the server. An event of a stream that is no message is read as a prompt, every string and number of it.
+    A batch is refused, as on the gateway's MCP route. A masked copy can only go into a reply that is one JSON answer,
+    a tool list without its blocked tools into any reply that holds one list. None when the reply holds no JSON-RPC
+    message (it is read like any body)."""
+    messages = _rpc_messages(body) or []
+    if any(isinstance(m, list) and any(_rpc_parts(one) for one in m) for m in messages):
+        return _Plan().blocks("batch", "batch: the response is a JSON-RPC batch")
+    if not any(_rpc_parts(m) for m in messages):
+        return None
+    plan, reasons, listings = _Plan(), [], []
     plan.labels |= labels
-    for message in messages:
-        server = isinstance(message.get("method"), str)  # a request or notification the server sends
-        one = _plan("response", {} if server else asked, message, call.server, limit, max_urls, output_only)
-        if one.action == "pass" and not server:
-            rest = _answer_rest(asked, message)
-            if rest:                                    # an answer the client reads, to a method that passes
-                one = _Plan()
-                for part in rest:
-                    one.field("prompt", _strip(part, one.labels), limit, max_urls)
-        if one.action == "block":
-            one.labels |= plan.labels
-            return one
-        if one.action == "pass":
-            reasons.append(one.reason)
-            continue
-        plan.items += one.items
-        plan.labels |= one.labels
-        if len(messages) == 1 and body.stream is None:
-            plan.mask = one.mask
+    for place, message in enumerate(messages):
+        parts = _rpc_parts(message)
+        if not parts:
+            odd = _Walk()
+            _read_event(odd, message)
+            plan.labels |= odd.labels
+            text = "\n".join(p.text for p in odd.pieces)
+            for part in chunks(text, limit, max_urls) if text else []:
+                plan.items.append({"prompt": part})
+        for part in parts:
+            server = "method" in part                   # a request or notification the server sends
+            one = _plan("response", {} if server else asked, part, call.server, limit, max_urls,
+                        call.cfg.apply_masked_data)
+            if one.action == "pass" and not server:
+                rest = _answer_rest(asked, part)
+                if rest:                                # an answer the client reads, to a method that passes
+                    one = _Plan()
+                    for value in rest:
+                        one.field("prompt", _strip(value, one.labels), limit, max_urls)
+            if one.action == "block":
+                one.labels |= plan.labels
+                return one
+            if one.action == "pass":
+                reasons.append(one.reason)
+                continue
+            if one.listing is not None:
+                listings.append(one.listing.moved(len(plan.items), place))
+            plan.items += one.items
+            plan.labels |= one.labels
+            if len(messages) == 1 and body.stream is None:
+                plan.mask = one.mask
+    if len(listings) == 1:                              # of two, which one the client takes is not known here
+        plan.listing = listings[0]
     if body.stream is not None and body.stream.stray:           # what an SSE client would not show, a plain one would
         text, cut = read_for_airs("\n".join(body.stream.stray))
         if cut:
@@ -6440,6 +6776,12 @@ class _Call:
             where = "tool result"
         return self.decide("mask", output, scan_ids, "masked: the masked copy from Prisma AIRS replaced the " + where)
 
+    def removed(self, listing, places, scan_ids, reason):
+        """The answer without the tools at these places of its list; everything else stays as it was."""
+        body = copy.deepcopy(self.response_body)
+        _leave_out(body["result"], listing, places)
+        return self.decide("remove", _response_output(body, self.response_status), scan_ids, reason)
+
 
 def _request_output(body):
     return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": body}}}
@@ -6681,9 +7023,29 @@ class _HttpCall:
                 for key in path[:-1]:
                     node = node[key]
                 node[path[-1]] = text
-        data = _compressed(json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"),
-                           body.coding)
-        return base64.b64encode(data).decode("ascii"), where
+        return self._encoded(_json_again(doc), body), where
+
+    @staticmethod
+    def _encoded(text, body):
+        """A rewritten body as the event carries one: compressed again the way it came, base64."""
+        return base64.b64encode(_compressed(text.encode("utf-8"), body.coding)).decode("ascii")
+
+    def removed(self, listing, places, scan_ids, reason):
+        """The reply without the tools at these places of its list; its status and headers are kept, and every other
+        line of an event stream."""
+        try:
+            body = self._reply
+            answer = copy.deepcopy(_rpc_messages(body)[listing.message])
+            _leave_out(answer["result"], listing, places)
+            # In a stream only ASCII: some clients take other characters for a line break.
+            text = _json_again(answer) if body.stream is None else \
+                _sse_with(body.text, body.stream.lines[listing.message], _json_again(answer, ascii_only=True))
+            data = self._encoded(text, body)
+        except Exception as exc:
+            return self.block("internal", "internal: the tool list could not be written back (%s)"
+                              % type(exc).__name__, scan_ids)
+        return self.decide("remove", {"interceptorOutputVersion": "1.0", "http": {
+            "transformedGatewayResponse": {"body": data}}}, scan_ids, reason)
 
     def stream_batch(self):
         """A batch of a streamed reply in STREAM response mode. A block cannot land before the client reads what a
@@ -6732,7 +7094,7 @@ def _log(point, method, decision, txid, started, tool=None, keys=(), extra=None)
     if extra:
         record.update(extra)
     line = _scrub("prisma_airs " + json.dumps(record, ensure_ascii=False, default=str), keys)
-    loud = decision.action == "block" or decision.reason.startswith("outage")
+    loud = decision.action in ("block", "remove") or decision.reason.startswith("outage")
     (logger.warning if loud else logger.info)(line)
 
 
@@ -6817,9 +7179,15 @@ def _decide(event, context, config, point):
     return _judge(call, plan, cfg, deadline, point)
 
 
+def _scan_ids(outcomes):
+    return [o.verdict["scan_id"] for o in outcomes
+            if o.verdict is not None and isinstance(o.verdict.get("scan_id"), str)]
+
+
 def _judge(call, plan, cfg, deadline, point):
     """The decision of one interception point once its plan is known (the same for MCP and http routes): pass or
-    block as planned, apply the unscannable posture, scan every item, combine the verdicts, mask when it applies."""
+    block as planned, apply the unscannable posture, scan every item, combine the verdicts, leave the blocked tools out
+    of a tool list whose other tools are then allowed on their own, mask when it applies."""
     if plan.action == "pass":
         return call.skip(plan.reason)
     if plan.action == "block":
@@ -6845,9 +7213,9 @@ def _judge(call, plan, cfg, deadline, point):
             return call.allow("outage: %s; PRISMA_AIRS_ON_ERROR=allow" % problem)
         return call.block("outage", "outage: " + problem)
     http_mask = plan.mask if cfg.apply_masked_data and isinstance(plan.mask, _HttpMask) else None
-    outcomes = _scan_all(plan.items, call, cfg, key, deadline, every=http_mask is not None)
-    scan_ids = [o.verdict["scan_id"] for o in outcomes
-                if o.verdict is not None and isinstance(o.verdict.get("scan_id"), str)]
+    listing = plan.listing if cfg.on_blocked_tool == "remove" else None
+    outcomes = _scan_all(plan.items, call, cfg, key, deadline, every=http_mask is not None or listing is not None)
+    scan_ids = _scan_ids(outcomes)
     action, category, which = _combine(outcomes, cfg.on_error)
     note = ("; unscannable: %s; PRISMA_AIRS_ON_UNSCANNABLE=allow" % labels) if plan.labels else ""
     if action == "allow":
@@ -6858,6 +7226,16 @@ def _judge(call, plan, cfg, deadline, point):
         return call.allow("verdict: allowed by Prisma AIRS%s" % note, scan_ids)
     if category != "verdict":
         return call.block(category, "%s: %s" % (category, which.detail), scan_ids)
+    whole = ""
+    if listing is not None:
+        def scan(items):
+            ended = _scan_all(items, call, cfg, key, deadline, every=True) if items else []
+            scan_ids.extend(_scan_ids(ended))
+            return ended
+        out, why = _blocked_tools(listing, outcomes, scan)
+        if out is not None:
+            return call.removed(listing, out, scan_ids, _left_out(out, listing) + note)
+        whole = "; the whole list, because " + why
     if http_mask is not None and _mask_applies(outcomes, http_mask.index, cfg.on_error):
         verdict = outcomes[http_mask.index].verdict
         copy_text = _masked_text(verdict, http_mask.side)
@@ -6892,7 +7270,7 @@ def _judge(call, plan, cfg, deadline, point):
         return call.block("mask_unappliable", "mask_unappliable: the masked copy does not map back onto the "
                                               "content (scan ID %s)" % scan_id, scan_ids, scan_id)
     detail = verdict.get("category")
-    return call.block("verdict", "verdict: blocked by Prisma AIRS (category %s)" % detail, scan_ids, scan_id)
+    return call.block("verdict", "verdict: blocked by Prisma AIRS (category %s)%s" % (detail, whole), scan_ids, scan_id)
 
 
 # The block of last resort on an http route, built from constants only.
@@ -7073,7 +7451,8 @@ def wrap(customer_handler, config=None):
     REQUEST:  the client's request is scanned before your code runs (credentials your code adds never reach
               Prisma AIRS); a block returns at once and your code is not called; a masked request reaches your code
               masked.
-    RESPONSE: the target's answer is scanned before your code changes it; a block returns at once.
+    RESPONSE: the target's answer is scanned before your code changes it; a block returns at once, and a tool list
+              reaches your code without the tools that were left out.
     Your own block stays a block. An exception in your code, or an output the gateway would not accept, blocks.
     """
     if not callable(customer_handler):
@@ -7089,7 +7468,8 @@ def wrap(customer_handler, config=None):
             return decision.output
         kind = "http" if isinstance(event, dict) and not isinstance(event.get("mcp"), dict) else "mcp"
         given = event
-        if decision.action == "mask":
+        rewritten = decision.action in ("mask", "remove")
+        if rewritten:
             given = _with_body(event, point, _body_of(decision.output))
         try:
             output = customer_handler(given, context)
@@ -7101,10 +7481,10 @@ def wrap(customer_handler, config=None):
         if kind == "mcp" and not output["mcp"]:
             # An empty answer passes a request through, but at RESPONSE it would give the client an empty body:
             # hand back the response (or the masked request) instead.
-            if point == RESPONSE or decision.action == "mask":
+            if point == RESPONSE or rewritten:
                 return decision.output
-        if kind == "http" and decision.action == "mask":
-            return _keep_masked(output, decision.output, point)
+        if kind == "http" and rewritten:
+            return _keep_rewritten(output, decision.output, point)
         return output
 
     wrapped.__name__ = getattr(customer_handler, "__name__", "wrapped")
@@ -7113,17 +7493,17 @@ def wrap(customer_handler, config=None):
     return wrapped
 
 
-def _keep_masked(output, masked, point):
-    """A wrapped interceptor's answer after the masked copy was written: an empty answer, or a transformed request
-    (REQUEST) or response (RESPONSE) without a body, would let the original, unmasked body through, so the masked body
-    goes in."""
+def _keep_rewritten(output, ours, point):
+    """A wrapped interceptor's answer after the masked copy was written, or a tool list went on without its blocked
+    tools: an empty answer, or a transformed request (REQUEST) or response (RESPONSE) without a body, would let the
+    original body through, so ours goes in."""
     part = "transformedGatewayRequest" if point == REQUEST else "transformedGatewayResponse"
     if not output["http"]:
-        return masked
+        return ours
     piece = output["http"].get(part)
     if isinstance(piece, dict) and piece.get("body") is None:
         output = copy.deepcopy(output)
-        output["http"][part]["body"] = masked["http"][part]["body"]
+        output["http"][part]["body"] = ours["http"][part]["body"]
     return output
 
 
