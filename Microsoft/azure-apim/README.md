@@ -30,7 +30,7 @@ This integration provides the following versions of the policy fragment. Choose 
 - **v2** — Multi-model. Adds Anthropic and Azure AI Foundry Claude support, plus streaming/SSE response scanning.
 - **v2.1** — Claude Code, Gemini, Foundry GPT, and MCP. Builds on v2 with Claude Code session grouping, graceful (non-erroring) blocking, and automatic user/agent attribution — and also where native Google Gemini support, Azure AI Foundry GPT (Responses API), and MCP (Model Context Protocol) `tools/call` scanning were actually introduced. Backward-compatible with existing v2 policies — drop-in, no policy changes required. Ships as `panw-airs-scan-v2.1` in its own directory (not the `v2` directory).
 - **v2.1.1** — Standards and UUID. Adds standards-based `failOpen` variable (lowercase) with backward compatibility for `FailOpen`, plus AIRS profile UUID support (`currentProfileUUID`, `toolProfileUUID`) which takes priority over profile names when defined.
-- **v2.1.2** — OAuth and hardening. Adds Prisma AIRS OAuth bearer-token mode as an alternative to the static API key (see [`policy-oauth-example`](policy-oauth-example)), with a 401/403 cache-eviction-and-retry so a revoked/rotated token doesn't go unnoticed for the full cache TTL. Requires APIM's internal cache (cache-lookup-value/cache-store-value), which is unavailable on the Consumption tier and on self-hosted gateways without the cache add-on — on those deployments every request pays the full OAuth token-fetch latency. Also includes a code-hardening pass replacing many brittle direct casts (`(JObject)context.Variables["x"]`) with null-safe lookups, and safer AIRS-call error handling.
+- **v2.1.2** — OAuth and hardening. Adds Prisma AIRS OAuth bearer-token mode as an alternative to the static API key (see [`policy-oauth-example`](policy-oauth-example)), with a 401/403 cache-eviction-and-retry so a revoked/rotated token doesn't go unnoticed for the full cache TTL. Requires APIM's internal cache (cache-lookup-value/cache-store-value), which is unavailable on the Consumption tier and on self-hosted gateways without the cache add-on — on those deployments every request pays the full OAuth token-fetch latency. Also includes a code-hardening pass replacing many brittle direct casts (`(JObject)context.Variables["x"]`) with null-safe lookups, and safer AIRS-call error handling. It also broadens what is scanned and tightens how a failed or partial scan is handled: every turn, tool result and reply choice is scanned regardless of client; an AIRS reply without a clean `allow` (timeout, error, unknown action, 429) follows `failOpen`; content that cannot be read completely is not passed; DLP masking covers every copy of a flagged value (`maskResidual`); `scanType` `both` covers MCP, MCP arguments are scanned before the call runs, and `tools/list`/`initialize` replies are scanned. See Configuration and Scanning Coverage below.
 
 ## Coverage
 
@@ -204,10 +204,14 @@ curl -X POST "https://<YOUR-HOSTNAME>/<YOUR API>/chat/completions" \
 Policy fragment is configured in the policy using the following variables:
 
 ### Core Configuration
-- `scanType` / `ScanType`: (string) "prompt" or "response". Defaults to "prompt". 
-  - v2.1.1: Both `scanType` (lowercase) and `ScanType` (uppercase) are supported for backward compatibility. `scanType` takes priority if both are set.
+- `scanType` / `ScanType`: (string) `prompt`, `response` or `both`. Defaults to `prompt`.
+  - `both` scans the prompt and the reply in one AIRS call and runs in the **outbound** section (for MCP: tool arguments + reply).
+  - Both `scanType` (lowercase) and `ScanType` (uppercase) are supported for backward compatibility. `scanType` takes priority if both are set.
+  - The value is read fresh every time the fragment runs. **Use the same spelling in the inbound and the outbound section.**
+  - Include the fragment in **both** the inbound and the outbound section. Inbound also sets `Accept-Encoding` to an encoding APIM can unpack (gzip), which response scanning depends on.
 - `appName`: (string) The name of the application. Defaults to "APIM-Gateway".
-- `scanTools`: (boolean) `true` to scan tool result submissions, `false` to pass them through. Defaults to `true`.
+- `scanTools`: (boolean) `true` to scan tool results, the arguments of earlier tool calls and tool definitions, `false` to pass them through. Defaults to `true`.
+- `maskResidual`: (string, optional) `block` (default) or `allow`. After a DLP mask is applied, every copy of a flagged value in the whole outgoing body is masked. If a readable copy still remains, `block` answers **403** with reason `mask-incomplete` (distinct from a verdict block); `allow` sends the masked body, writes a trace line and adds an `x-airs-mask-residual: true` response header. Any other value behaves as `block`. Set it in policy; it is not read from the request and is independent of `failOpen`.
 
 ### Profile Configuration
 - `currentProfile`: (string) The name of the AIRS profile to use for scanning. Defaults to "example-profile".
@@ -222,6 +226,7 @@ Policy fragment is configured in the policy using the following variables:
 ### Error Handling
 - `failOpen`: (boolean) **v2.1.1+** Standards-based variable (lowercase). `true` to allow traffic if the scanner is unavailable, `false` to block it. Defaults to `false`.
 - `FailOpen`: (boolean) Backward compatibility for v2.1 and earlier. **v2.1.1+** `failOpen` (lowercase) takes priority if both are set.
+- `failOpen` also governs a scan that did not produce a clean verdict: an AIRS timeout, an `error` / `errors[]` in the reply, a missing or unrecognised `action`, or an HTTP error such as 429. Only `action: allow` with none of those lets content through. Content that cannot be read completely (an unparseable request or stream event, a reply in an encoding APIM does not unpack) takes the same path.
 
 ### Customization
 - `airsDescriptions`: (JObject) A JObject containing custom error messages for detected threats. If not provided, the default messages in `scanDescriptions` will be used.
@@ -232,6 +237,11 @@ Policy fragment is configured in the policy using the following variables:
 **Prisma AIRS**: X-Pan-Token header stored as a Secret
 
 ### Scanning Coverage
+What is scanned does not depend on the client: Claude Code traffic (utility calls included) is scanned like any other.
+- Requests: every user/developer turn, tool results, earlier tool-call arguments, tool definitions and answer-schema descriptions. System messages are not scanned.
+- Replies: every choice/candidate, reasoning text, and tool-call arguments together with the text beside them (OpenAI chat/completions and Responses, Anthropic, Gemini; streamed or not).
+- MCP: `tools/call` arguments (before the call runs when `scanType` is `prompt`) and every string value of every reply message, error replies included; `tools/list` and `initialize` replies (tool descriptions, server instructions).
+- Not scanned: system messages, MCP `prompts/get` and `resources/read`, other MCP methods, paths such as `/completions`. MCP `GET` event streams are refused with 405.
 - ✅ **Prompt Scanning**: Injection attacks, malicious instructions, sensitive data (standard or custom), undesirable URLs, undesirable SQL command types, topic guardrails
 - ✅ **Response Scanning**: PII Masking (SSN, credit cards), API keys, sensitive data, malicious code, undesirable SQL command types
 - ✅ **Tool Event Scanning**: Tool execution results scanned for sensitive data, malicious outputs, and policy violations before returning to LLM
