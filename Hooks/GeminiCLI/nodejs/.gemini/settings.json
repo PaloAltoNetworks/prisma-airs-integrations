@@ -7,7 +7,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "node .gemini/hooks/hooks.mjs --vendor gemini --event BeforeAgent",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>process.exitCode&&console.error('Prisma AIRS could not check this: the hook file is missing or incomplete'))\" .gemini/hooks/hooks.mjs --vendor gemini --event BeforeAgent",
             "timeout": 15000
           }
         ]
@@ -20,7 +20,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "node .gemini/hooks/hooks.mjs --vendor gemini --event BeforeTool",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>process.exitCode&&console.error('Prisma AIRS could not check this: the hook file is missing or incomplete'))\" .gemini/hooks/hooks.mjs --vendor gemini --event BeforeTool",
             "timeout": 15000
           }
         ]
@@ -33,7 +33,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "node .gemini/hooks/hooks.mjs --vendor gemini --event AfterTool",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>process.exitCode&&console.error('Prisma AIRS could not check this: the hook file is missing or incomplete'))\" .gemini/hooks/hooks.mjs --vendor gemini --event AfterTool",
             "timeout": 15000
           }
         ]
@@ -45,7 +45,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "node .gemini/hooks/hooks.mjs --vendor gemini --event AfterAgent",
+            "command": "node -e \"process.exitCode=1;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>process.exitCode&&console.error('Prisma AIRS could not check this: the hook file is missing or incomplete'))\" .gemini/hooks/hooks.mjs --vendor gemini --event AfterAgent",
             "timeout": 15000
           }
         ]

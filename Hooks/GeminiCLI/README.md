@@ -28,6 +28,11 @@ export PRISMA_AIRS_PROFILE_NAME="your-profile"
 > [!WARNING]
 > **In production, set `AIRS_REQUIRE_CONFIG=1`.** Gemini CLI is an env-writer (it has file/shell tools), so an injected instruction could delete this install's `.env` — a benign-looking file op AIRS won't flag — to *force* the unconfigured state and silently bypass scanning. `AIRS_REQUIRE_CONFIG=1` makes that fail **closed** (a loud DoS, not a bypass). Also deny the agent write access to the hooks dir. See [SECURITY.md](../SECURITY.md).
 
+> [!NOTE]
+> **Updating an earlier copy?** Replace the hook file **and** the `hooks` block in `settings.json`. A new line in `.gemini/hooks/prisma-airs.log` shows that the hooks run.
+>
+> **A hook file that is missing, empty or cut off** (after an update on a full disk, for example) stops prompts and tool calls with `nodejs/` and `bash/`. Not covered: `powershell/`, and a runtime that can't start (no Node.js on the `PATH`, for example). Then Gemini CLI goes on unscanned.
+
 **3 · Start Gemini CLI — done.** Every checkpoint below is now scanned.
 
 ## Choose your runtime

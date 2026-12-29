@@ -1,3 +1,5 @@
 #!/bin/sh
 # Cline hook shim — Prisma AIRS. Auto-discovered from .clinerules/hooks/.
-exec bash "$(dirname "$0")/airs-hooks.sh" --vendor cline --event PostToolUse
+# If the hook file is missing, empty or cut off, it gives no answer. Then this shim answers: cancel.
+bash -c '. "$0"; exit 1' "$(dirname "$0")/airs-hooks.sh" --vendor cline --event PostToolUse ||
+  printf '%s\n' '{"cancel":true,"errorMessage":"Prisma AIRS could not check this: the hook file is missing or incomplete, or bash did not start"}'

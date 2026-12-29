@@ -42,6 +42,13 @@ export PRISMA_AIRS_PROFILE_NAME="your-profile"
 
 **3 · Start Cline — done.** Every checkpoint below is now scanned.
 
+> [!NOTE]
+> **Updating an earlier copy?** Replace the hook file **and** the four hook scripts. A new line in `.clinerules/hooks/prisma-airs.log` shows that they run.
+>
+> **A hook file that is missing, empty or cut off** (after an update on a full disk, for example) stops prompts and tool calls with `nodejs/` and `bash/`. Not covered: `powershell/`, and a hook script that is empty or cut off itself. Then Cline goes on unscanned.
+>
+> **These hooks are for Cline's VS Code extension.** Its command line (3.0.77) did not run them in our test.
+
 ## Choose your runtime
 
 | Runtime | Requires | Best for |

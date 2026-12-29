@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+{ set +o posix; }   # with POSIXLY_CORRECT set, bash up to 5.0 has no <(...), and nothing could be scanned
+{   # bash reads this block to its closing brace, near the end of the file, before it runs any of it: a file that is cut off fails (exit 2) and is never "allowed"
 # =============================================================================
 # Prisma AIRS security hook — BASH core engine (core-parity port of hooks-x).
 #
@@ -67,11 +69,11 @@ DEBUG="${AIRS_DEBUG:-0}"
 MAX_CHARS="${AIRS_MAX_CONTENT_CHARS:-20000}"; MAX_CHUNKS="${AIRS_MAX_CHUNKS:-6}"
 case "$MAX_CHARS"  in ''|*[!0-9]*) MAX_CHARS=20000 ;; esac
 case "$MAX_CHUNKS" in ''|*[!0-9]*) MAX_CHUNKS=6 ;; esac
-MAX_BUDGET=$(( MAX_CHARS * MAX_CHUNKS ))
+MAX_CHARS=$(( 10#$MAX_CHARS )); MAX_CHUNKS=$(( 10#$MAX_CHUNKS )); MAX_BUDGET=$(( MAX_CHARS * MAX_CHUNKS ))   # 10#: "08000" is 8000, not an octal number
 case "${AIRS_CODE_AWARE:-1}" in 1|true|yes) CODE_AWARE=1 ;; *) CODE_AWARE=0 ;; esac
 case "$TIMEOUT_MS" in ''|*[!0-9]*) TIMEOUT_MS=10000 ;; esac
-TIMEOUT_S=$(( (TIMEOUT_MS + 999) / 1000 )); [ "$TIMEOUT_S" -lt 1 ] && TIMEOUT_S=1
-case "$RETRIES" in ''|*[!0-9]*) RETRIES=1 ;; esac
+TIMEOUT_S=$(( (10#$TIMEOUT_MS + 999) / 1000 )); [ "$TIMEOUT_S" -lt 1 ] && TIMEOUT_S=1
+case "$RETRIES" in ''|*[!0-9]*) RETRIES=1 ;; esac; RETRIES=$(( 10#$RETRIES ))
 # OPT-IN overall deadline for the whole hook run (unset / 0 / non-numeric = off, no behaviour change).
 # A client that kills a slow hook and treats the kill as ALLOW (Grok Build) must see the engine's
 # own decision first: each AIRS attempt is clamped to the budget left, and an exhausted budget is a
@@ -454,7 +456,7 @@ if [ -z "$DEP_ERR" ] && [ -n "$(printf '%s' "$INPUT" | tr -d '[:space:]')" ]; th
       DEP_ERR="hook input nesting exceeds scan depth (>=200)"
     fi
   else
-    DEP_ERR="hook input is not valid JSON (truncated / malformed / over-nested), or there is no room for temporary files"
+    DEP_ERR="hook input is not valid JSON (truncated / malformed / over-nested)"
   fi
 fi
 if [ -n "$DEP_ERR" ]; then
@@ -913,3 +915,6 @@ else
     render warn "Prisma AIRS returned an unexpected action ('$ACTION') — allowing (fail-open)"
   fi
 fi
+}
+# Only reached when a fault stops the block above in the middle. (The last event: never exit 2, or the agent would go on and on.)
+echo "Prisma AIRS could not check this: the hook stopped in the middle" >&2; case "$EVENT" in [Ss]top|[Aa]fterAgent*|TaskComplete|MessageDisplay) exit 1 ;; *) exit 2 ;; esac

@@ -28,6 +28,9 @@ export PRISMA_AIRS_PROFILE_NAME="your-profile"
 > [!WARNING]
 > **In production, set `AIRS_REQUIRE_CONFIG=1`.** Devin is an env-writer (it has file/shell tools), so an injected instruction could delete this install's `.env` — a benign-looking file op AIRS won't flag — to *force* the unconfigured state and silently bypass scanning. `AIRS_REQUIRE_CONFIG=1` makes that fail **closed** (a loud DoS, not a bypass). Also deny the agent write access to the hooks dir. See [SECURITY.md](../SECURITY.md).
 
+> [!NOTE]
+> **After copying or updating, check that the hook file is there and complete.** Devin blocks only on exit 2, so it goes on unscanned if the file is missing or empty (after a copy on a full disk, for example), and with `nodejs/` and `powershell/` also if it is cut off.
+
 **3 · Start Devin — done.** Every checkpoint below is now scanned.
 
 ## Choose your runtime

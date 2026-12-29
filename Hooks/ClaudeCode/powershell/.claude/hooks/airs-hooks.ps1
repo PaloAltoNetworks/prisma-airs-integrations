@@ -35,7 +35,7 @@ if ($Vendor -eq '') {
   [Console]::Error.Write("[airs-hooks] no -Vendor given; defaulting to claude`n"); $Vendor = 'claude'
 } elseif ($Vendor -notin $KnownVendors) {
   [Console]::Error.Write("`n[BLOCK] Prisma AIRS: unknown -Vendor '$Vendor' - blocking (fail-closed). Known: $($KnownVendors -join ', ').`n`n")
-  exit 2
+  [Environment]::Exit(2)
 }
 # grok: Grok parses stdout as UTF-8 JSON and treats malformed output as ALLOW, so never let a console
 # code page (Windows PowerShell 5.1) re-encode a reason that carries non-ASCII (e.g. localized errors).
@@ -358,7 +358,7 @@ function Render([string]$kind, [string]$text) {
     elseif ($Vendor -eq 'grok') { [Console]::Error.Write("$text`n") }   # no leading blank line: Grok shows the FIRST stderr line
     else { [Console]::Error.Write("`n[BLOCKED] $text`n`n") }
   }
-  exit $code
+  [Environment]::Exit($code)   # ends the whole process: whoever gets control back from this script knows that it did not run to its end
 }
 
 # Top-level safety net: any unexpected terminating error honors the fail mode instead of
@@ -392,7 +392,7 @@ function Log([string]$label, [string]$tag) {
 # check catches a single-element array [{...}] that `$Raw | ConvertFrom-Json` unwraps to an object.
 if ($Raw.Trim().Length -gt 0 -and ($Raw.Trim()[0] -eq '[' -or -not ($In -is [System.Management.Automation.PSCustomObject]))) {
   Log 'input' "unscannable (hook input is not a JSON object)"
-  if (-not $IEvent) { [Console]::Error.Write("`n[BLOCKED] Prisma AIRS could not scan (hook input is not a JSON object) - fail-closed`n`n"); exit 2 }
+  if (-not $IEvent) { [Console]::Error.Write("`n[BLOCKED] Prisma AIRS could not scan (hook input is not a JSON object) - fail-closed`n`n"); [Environment]::Exit(2) }
   if ($Side -eq 'input') { Render 'block' "Prisma AIRS could not scan (hook input is not a JSON object) - blocking (fail-closed)" }
   # grok never shows a warn (it drops an allowing hook's stderr): render the event's block, and WITHHOLD an
   # output whose payload still says its tool was MCP. ConvertFrom-Json rejects input nested past its depth

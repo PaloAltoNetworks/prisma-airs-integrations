@@ -7,7 +7,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "bash .gemini/hooks/airs-hooks.sh --vendor gemini --event BeforeAgent",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; echo Prisma AIRS could not check this: the hook file is missing or incomplete >&2; exit 2' .gemini/hooks/airs-hooks.sh --vendor gemini --event BeforeAgent",
             "timeout": 15000
           }
         ]
@@ -20,7 +20,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "bash .gemini/hooks/airs-hooks.sh --vendor gemini --event BeforeTool",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; echo Prisma AIRS could not check this: the hook file is missing or incomplete >&2; exit 2' .gemini/hooks/airs-hooks.sh --vendor gemini --event BeforeTool",
             "timeout": 15000
           }
         ]
@@ -33,7 +33,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "bash .gemini/hooks/airs-hooks.sh --vendor gemini --event AfterTool",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; echo Prisma AIRS could not check this: the hook file is missing or incomplete >&2; exit 2' .gemini/hooks/airs-hooks.sh --vendor gemini --event AfterTool",
             "timeout": 15000
           }
         ]
@@ -45,7 +45,7 @@
           {
             "name": "prisma-airs",
             "type": "command",
-            "command": "bash .gemini/hooks/airs-hooks.sh --vendor gemini --event AfterAgent",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; echo Prisma AIRS could not check this: the hook file is missing or incomplete >&2; exit 1' .gemini/hooks/airs-hooks.sh --vendor gemini --event AfterAgent",
             "timeout": 15000
           }
         ]

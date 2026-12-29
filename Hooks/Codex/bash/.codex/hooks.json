@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .codex/hooks/airs-hooks.sh --vendor codex --event UserPromptSubmit",
+            "command": "bash -c 'UNCHECKED=\"$5\"; [ -r \"$0\" ] && . \"$0\"; echo \"$UNCHECKED\"' .codex/hooks/airs-hooks.sh --vendor codex --event UserPromptSubmit '{\"decision\":\"block\",\"reason\":\"Prisma AIRS could not check this: the hook file is missing or incomplete\"}'",
             "timeout": 15
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .codex/hooks/airs-hooks.sh --vendor codex --event PreToolUse",
+            "command": "bash -c 'UNCHECKED=\"$5\"; [ -r \"$0\" ] && . \"$0\"; echo \"$UNCHECKED\"' .codex/hooks/airs-hooks.sh --vendor codex --event PreToolUse '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Prisma AIRS could not check this: the hook file is missing or incomplete\"}}'",
             "timeout": 15
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .codex/hooks/airs-hooks.sh --vendor codex --event PreToolUse",
+            "command": "bash -c 'UNCHECKED=\"$5\"; [ -r \"$0\" ] && . \"$0\"; echo \"$UNCHECKED\"' .codex/hooks/airs-hooks.sh --vendor codex --event PreToolUse '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Prisma AIRS could not check this: the hook file is missing or incomplete\"}}'",
             "timeout": 15
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .codex/hooks/airs-hooks.sh --vendor codex --event PostToolUse",
+            "command": "bash -c 'UNCHECKED=\"$5\"; [ -r \"$0\" ] && . \"$0\"; echo \"$UNCHECKED\"' .codex/hooks/airs-hooks.sh --vendor codex --event PostToolUse '{\"decision\":\"block\",\"reason\":\"Prisma AIRS could not check this: the hook file is missing or incomplete\"}'",
             "timeout": 15
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .codex/hooks/airs-hooks.sh --vendor codex --event PostToolUse",
+            "command": "bash -c 'UNCHECKED=\"$5\"; [ -r \"$0\" ] && . \"$0\"; echo \"$UNCHECKED\"' .codex/hooks/airs-hooks.sh --vendor codex --event PostToolUse '{\"decision\":\"block\",\"reason\":\"Prisma AIRS could not check this: the hook file is missing or incomplete\"}'",
             "timeout": 15
           }
         ]
@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .codex/hooks/airs-hooks.sh --vendor codex --event Stop",
+            "command": "bash -c 'UNCHECKED=\"$5\"; [ -r \"$0\" ] && . \"$0\"; echo \"$UNCHECKED\"' .codex/hooks/airs-hooks.sh --vendor codex --event Stop '{\"systemMessage\":\"Prisma AIRS could not check this: the hook file is missing or incomplete\"}'",
             "timeout": 15
           }
         ]

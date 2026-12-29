@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .codex/hooks/hooks.mjs --vendor codex --event UserPromptSubmit",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>{if(process.exitCode){process.exitCode=0;console.log(JSON.stringify({decision:'block',reason:'Prisma AIRS could not check this: the hook file is missing or incomplete'}))}})\" .codex/hooks/hooks.mjs --vendor codex --event UserPromptSubmit",
             "timeout": 15
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .codex/hooks/hooks.mjs --vendor codex --event PreToolUse",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>{if(process.exitCode){process.exitCode=0;console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'Prisma AIRS could not check this: the hook file is missing or incomplete'}}))}})\" .codex/hooks/hooks.mjs --vendor codex --event PreToolUse",
             "timeout": 15
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .codex/hooks/hooks.mjs --vendor codex --event PreToolUse",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>{if(process.exitCode){process.exitCode=0;console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'Prisma AIRS could not check this: the hook file is missing or incomplete'}}))}})\" .codex/hooks/hooks.mjs --vendor codex --event PreToolUse",
             "timeout": 15
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .codex/hooks/hooks.mjs --vendor codex --event PostToolUse",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>{if(process.exitCode){process.exitCode=0;console.log(JSON.stringify({decision:'block',reason:'Prisma AIRS could not check this: the hook file is missing or incomplete'}))}})\" .codex/hooks/hooks.mjs --vendor codex --event PostToolUse",
             "timeout": 15
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .codex/hooks/hooks.mjs --vendor codex --event PostToolUse",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>{if(process.exitCode){process.exitCode=0;console.log(JSON.stringify({decision:'block',reason:'Prisma AIRS could not check this: the hook file is missing or incomplete'}))}})\" .codex/hooks/hooks.mjs --vendor codex --event PostToolUse",
             "timeout": 15
           }
         ]
@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .codex/hooks/hooks.mjs --vendor codex --event Stop",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>{if(process.exitCode){process.exitCode=0;console.log(JSON.stringify({systemMessage:'Prisma AIRS could not check this: the hook file is missing or incomplete'}))}})\" .codex/hooks/hooks.mjs --vendor codex --event Stop",
             "timeout": 15
           }
         ]
