@@ -11,11 +11,16 @@ verdict to **Prisma AIRS**.
 - **Fail-closed on input for scan failures.** With a key configured, any AIRS error,
   an unknown/partial verdict, unparseable/over-nested input, or a key-set-but-no-profile
   half-config blocks prompts and tool calls rather than letting unverified content through.
+  In Claude Code 2.1.295 or newer this includes a hook that can't start (`"onFailure": "block"`).
 - **Unconfigured (no key) passes through by default** — see the accepted risk below.
 - **Fail-open on output.** If AIRS is unreachable, post-execution and Stop
   checkpoints degrade to a warning instead of breaking the agent; `Stop` never loops.
+  Claude Code's optional `MessageDisplay` entry fails closed when a scan fails: the text is not
+  shown. If the hook itself can't start or runs into its `timeout`, the original text is shown.
 - **No telemetry.** The hooks talk only to your configured AIRS endpoint. The only
   local write is the scan log (`SECURITY_LOG_PATH`).
+  Claude Code's optional `MessageDisplay` entry also keeps the text of an answer in
+  `~/.claude/prisma-airs-display`, readable by the user alone, until the answer is complete.
 
 ## Accepted risk — the unconfigured pass-through (self-tamper bypass)
 By default, an install with **no `PRISMA_AIRS_API_KEY` at all** passes traffic through
