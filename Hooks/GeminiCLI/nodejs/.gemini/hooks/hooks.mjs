@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+process.exitCode ??= 2;   // a file that is cut off must not count as "allowed": only its last lines set this back
 
 // src/config.ts
 var DEFAULT_BASE_URL = "https://service.api.aisecurity.paloaltonetworks.com";
@@ -1440,7 +1441,8 @@ function readStdin() {
     process.stdin.on("error", () => resolve2(data));
   });
 }
-void main().finally(() => {
+// Complete up to here: the exit code of the first line goes back to 0, in one statement with the start.
+void (process.exitCode = 0, main()).finally(() => {
   // An aborted fetch can leave an undici connect pending (~10 s on a black-holed host) and keep the
   // process alive past the client's hook timeout; AIRS_DEADLINE_MS promises an on-time exit.
   if (intEnv(process.env.AIRS_DEADLINE_MS, 0) > 0) process.stderr.write("", () => process.stdout.write("", () => process.exit()));

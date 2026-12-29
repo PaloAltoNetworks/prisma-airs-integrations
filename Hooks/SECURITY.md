@@ -11,7 +11,8 @@ verdict to **Prisma AIRS**.
 - **Fail-closed on input for scan failures.** With a key configured, any AIRS error,
   an unknown/partial verdict, unparseable/over-nested input, or a key-set-but-no-profile
   half-config blocks prompts and tool calls rather than letting unverified content through.
-  In Claude Code 2.1.295 or newer this includes a hook that can't start (`"onFailure": "block"`).
+  In Claude Code this includes a hook file that is missing, empty or cut off, and from 2.1.295 on
+  a runtime that can't start (`"onFailure": "block"`).
 - **Unconfigured (no key) passes through by default** — see the accepted risk below.
 - **Fail-open on output.** If AIRS is unreachable, post-execution and Stop
   checkpoints degrade to a warning instead of breaking the agent; `Stop` never loops.

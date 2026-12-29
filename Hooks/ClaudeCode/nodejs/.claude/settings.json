@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event UserPromptSubmit",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>process.exitCode&&console.error('Prisma AIRS could not check this: the hook file is missing or incomplete'))\" \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event UserPromptSubmit",
             "onFailure": "block"
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PreToolUse",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{}).then(()=>process.exitCode&&console.error('Prisma AIRS could not check this: the hook file is missing or incomplete'))\" \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PreToolUse",
             "onFailure": "block"
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PostToolUse",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{})\" \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PostToolUse",
             "onFailure": "block"
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PostToolUseFailure",
+            "command": "node -e \"process.exitCode=2;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{})\" \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PostToolUseFailure",
             "onFailure": "block"
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event Stop"
+            "command": "node -e \"process.exitCode=1;import(require('url').pathToFileURL(process.argv[1])).catch(()=>{})\" \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event Stop"
           }
         ]
       }

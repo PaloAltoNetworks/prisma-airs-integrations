@@ -32,11 +32,13 @@ export PRISMA_AIRS_PROFILE_NAME="your-profile"
 
 > [!NOTE]
 > **Versions.** Use a current Claude Code. An older one protects you less:
-> - **Before 2.1.295,** a hook that can't start (no Node.js on the `PATH`, for example) lets the message or the tool call pass. Newer versions block it, because the entries set `"onFailure": "block"`.
+> - **Before 2.1.295,** a hook whose runtime can't start (no Node.js on the `PATH`, for example) lets the message or the tool call pass. Newer versions block it, because the entries set `"onFailure": "block"`.
 > - **Before 2.1.121,** Claude still reads a flagged tool result, together with our warning. Newer versions give it a notice instead.
 > - **Below 2.0.60,** expect no protection: 2.0.30, for example, doesn't know one of the events here and ignores the whole settings file.
 >
-> **Updating an earlier copy?** Replace the hook file **and** the entries in `settings.json`. The commands now work from every folder Claude changes to.
+> **Updating an earlier copy?** Replace the hook file **and** the entries in `settings.json`, both at the same time. The commands now work from every folder Claude changes to. With PowerShell, the new entries block everything as long as they start the old hook file.
+>
+> **A hook file that is missing, empty or cut off** (after an update on a full disk, for example) blocks messages and tool calls, in older versions too (tested from 2.1.100 on), and you see "Prisma AIRS could not check this". A hook that says nothing would count as "allowed", so the entries in `settings.json` expect the hook to run to its end. If `settings.json` itself is empty or cut off, no hook starts. A new line in `.claude/hooks/prisma-airs.log` shows that the hooks run.
 
 ## Choose your runtime
 

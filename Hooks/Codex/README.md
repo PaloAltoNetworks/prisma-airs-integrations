@@ -28,6 +28,13 @@ export PRISMA_AIRS_PROFILE_NAME="your-profile"
 > [!WARNING]
 > **In production, set `AIRS_REQUIRE_CONFIG=1`.** Codex is an env-writer (it has file/shell tools), so an injected instruction could delete this install's `.env` — a benign-looking file op AIRS won't flag — to *force* the unconfigured state and silently bypass scanning. `AIRS_REQUIRE_CONFIG=1` makes that fail **closed** (a loud DoS, not a bypass). Also deny the agent write access to the hooks dir. See [SECURITY.md](../SECURITY.md).
 
+> [!NOTE]
+> **Updating an earlier copy?** Replace the hook file **and** `hooks.json`. Then start Codex once in the project folder and trust the hooks again. Until you do, they don't run, because `hooks.json` has changed, and `codex exec` skips them without a message. A new line in `.codex/hooks/prisma-airs.log` shows that they run.
+>
+> **A hook file that is missing, empty or cut off** (after an update on a full disk, for example) stops prompts and tool calls with `nodejs/` and `bash/`. Not covered: `powershell/`, an incomplete `hooks.json`, and a runtime that can't start (no Node.js on the `PATH`, for example). Then Codex goes on unscanned.
+>
+> **Start Codex in the project folder.** The commands in `hooks.json` look for `.codex/hooks/` in the folder where Codex runs. From a subfolder they don't find it: with `nodejs/` and `bash/` every prompt is stopped, with `powershell/` it goes on unscanned. To work in subfolders too, write the full path of the hook file into `hooks.json`.
+
 **3 · Start Codex — done.** Every checkpoint below is now scanned.
 
 ## Choose your runtime

@@ -124,6 +124,37 @@ assert bad in t; open(sys.argv[2] + "-bad.json", "w").write(t.replace(bad, pad +
     assert_all "stub long tool result, finding at its end -> not allowed" "$LONG/posttool-injection-bad.json"  "PostToolUse" NOT_ALLOW
     assert_all "stub long tool result, harmless           -> ALLOW"       "$LONG/posttool-injection-fine.json" "PostToolUse" ALLOW
     rm -r "$LONG"
+    # A setting with a leading zero ("08000") is a number, too. bash alone reads it as octal, and the error stops the hook halfway.
+    ( export AIRS_MAX_CONTENT_CHARS=08000 AIRS_MAX_CHUNKS=06 AIRS_TIMEOUT_MS=09000 AIRS_RETRIES=08
+      assert_all "stub settings with a leading zero, finding  -> BLOCK" "$HERE/fixtures/pretool-injection.json" "$PRE_EV" BLOCK
+      assert_all "stub settings with a leading zero, harmless -> ALLOW" "$HERE/fixtures/pretool-benign.json"    "$PRE_EV" ALLOW; exit $FAILED ) || FAILED=1
+    # With POSIXLY_CORRECT in the environment, bash up to 5.0 has no <(...), and nothing could be scanned. So the hook leaves that mode first.
+    got=""; for fx in pretool-injection pretool-benign; do out="$(POSIXLY_CORRECT=1 bash "$HERE/../bash/$CFG/hooks/airs-hooks.sh" --vendor "$V" --event "$PRE_EV" < "$HERE/fixtures/$fx.json" 2>/dev/null)"; got="$got $(verdict "$out" $?)"; done
+    [ "$got" = " BLOCK ALLOW" ] && echo "  ok   stub bash hook in POSIX mode -> scans as always" || { echo "  FAIL stub bash hook in POSIX mode: want BLOCK ALLOW, got$got"; FAILED=1; }
+    # A fault in the middle ends the bash hook at once. That must not count as "allowed" either. (The last event: never exit 2, or the agent would go on and on.)
+    f="$(mktemp)"; sed 's/^DEBUG=/x=$((08)); &/' "$HERE/../bash/$CFG/hooks/airs-hooks.sh" > "$f"; got=""
+    for ev in "$UPS_EV" "$PRE_EV" PostToolUse TaskComplete; do bash "$f" --vendor "$V" --event "$ev" < "$HERE/fixtures/prompt-benign.json" >/dev/null 2>&1; got="$got $?"; done; rm "$f"
+    [ "$got" = " 2 2 2 1" ] && echo "  ok   stub fault in the middle of the bash hook -> noticed" || { echo "  FAIL stub fault in the middle of the bash hook, not noticed: exit$got"; FAILED=1; }
+    # A hook file that is missing, empty or cut off (an update that broke off) says nothing, and that would count as "allowed".
+    # So the start commands themselves notice it and cancel. (TaskComplete can't be cancelled.)
+    for rt in nodejs bash; do
+      proj="$(mktemp -d)"; cp -R "$HERE/../$rt/$CFG" "$proj/"; h="$(find "$proj/$CFG/hooks" -name hooks.mjs -o -name airs-hooks.sh)"; mv "$h" "$proj/whole"; size="$(wc -c < "$proj/whole" | tr -d ' ')"; bad=""; n=0
+      for cut in missing 0 21 5000 $(grep -a -b -m1 -E '^(function [a-zA-Z_]+\(|[a-z_]+\(\) )' "$proj/whole" | cut -d: -f1) $((size/2)) $((size-400)); do
+        [ "$cut" = missing ] || head -c "$cut" "$proj/whole" > "$h"
+        for ev in UserPromptSubmit PreToolUse PostToolUse TaskComplete; do
+          case "$ev" in UserPromptSubmit) fx=prompt-injection ;; PreToolUse) fx=pretool-injection ;; *) fx=posttool-injection ;; esac; want='"cancel":true'; [ "$ev" = TaskComplete ] && want='"cancel":false,"contextModification"'
+          out="$(cd "$proj" && "./$CFG/hooks/$ev" < "$HERE/fixtures/$fx.json" 2>/dev/null)"; rc=$?; n=$((n+1)); case "$rc:$out" in 0:*"$want"*) ;; *) bad="$bad $cut/$ev=exit_$rc" ;; esac
+        done
+      done
+      [ "$n" -ge 24 ] && [ -z "$bad" ] && printf '  ok   stub hook file missing, empty or cut off -> noticed (%s runs) -> %s\n' "$n" "$rt" || { printf '  FAIL stub hook file missing, empty or cut off: %s runs, not noticed:%s -> %s\n' "$n" "$bad" "$rt"; FAILED=1; }
+      # The answer of a whole hook file gets through the start command: a finding with its reason, and a harmless one.
+      cp "$proj/whole" "$h"; got=""
+      for x in "$UPS_EV:prompt" "$PRE_EV:pretool"; do cmd="./$CFG/hooks/${x%%:*}"
+        for kind in injection benign; do out="$(cd "$proj" && "$cmd" < "$HERE/fixtures/${x#*:}-$kind.json" 2>&1)"; got="$got $(verdict "$out" $?)"; case "$out" in *"Blocked by Prisma AIRS"*) got="$got+reason" ;; esac; done
+      done
+      [ "$got" = " BLOCK+reason ALLOW BLOCK+reason ALLOW" ] && printf '  ok   stub whole hook file: its answer gets through the start command -> %s\n' "$rt" || { printf '  FAIL stub whole hook file through the start command: got%s -> %s\n' "$got" "$rt"; FAILED=1; }
+      rm -r "$proj"
+    done
     # A full disk changes no decision. (bash 3.2 to 5.0 put every here-string into a temporary file; without room for it the text reads empty. So the hook uses pipes only.)
     FINE="$(mktemp -d)"
     for ev in "$UPS_EV:prompt-injection" "$PRE_EV:pretool-injection" "PostToolUse:posttool-injection"; do

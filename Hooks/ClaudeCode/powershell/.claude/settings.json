@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName UserPromptSubmit",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -InputFormat None -Command \"try { & ((Get-Item Env:CLAUDE_PROJECT_DIR).Value + '/.claude/hooks/airs-hooks.ps1') -Vendor claude -EventName UserPromptSubmit } catch { }; [Console]::Error.WriteLine('Prisma AIRS could not check this: the hook file is missing or incomplete'); exit 2\"",
             "onFailure": "block"
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName PreToolUse",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -InputFormat None -Command \"try { & ((Get-Item Env:CLAUDE_PROJECT_DIR).Value + '/.claude/hooks/airs-hooks.ps1') -Vendor claude -EventName PreToolUse } catch { }; [Console]::Error.WriteLine('Prisma AIRS could not check this: the hook file is missing or incomplete'); exit 2\"",
             "onFailure": "block"
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName PostToolUse",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -InputFormat None -Command \"try { & ((Get-Item Env:CLAUDE_PROJECT_DIR).Value + '/.claude/hooks/airs-hooks.ps1') -Vendor claude -EventName PostToolUse } catch { }; exit 2\"",
             "onFailure": "block"
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName PostToolUseFailure",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -InputFormat None -Command \"try { & ((Get-Item Env:CLAUDE_PROJECT_DIR).Value + '/.claude/hooks/airs-hooks.ps1') -Vendor claude -EventName PostToolUseFailure } catch { }; exit 2\"",
             "onFailure": "block"
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName Stop"
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -InputFormat None -Command \"try { & ((Get-Item Env:CLAUDE_PROJECT_DIR).Value + '/.claude/hooks/airs-hooks.ps1') -Vendor claude -EventName Stop } catch { }; exit 1\""
           }
         ]
       }

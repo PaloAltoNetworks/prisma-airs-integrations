@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event UserPromptSubmit",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; echo Prisma AIRS could not check this: the hook file is missing or incomplete >&2; exit 2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event UserPromptSubmit",
             "onFailure": "block"
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event PreToolUse",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; echo Prisma AIRS could not check this: the hook file is missing or incomplete >&2; exit 2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event PreToolUse",
             "onFailure": "block"
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event PostToolUse",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; exit 2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event PostToolUse",
             "onFailure": "block"
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event PostToolUseFailure",
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; exit 2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event PostToolUseFailure",
             "onFailure": "block"
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event Stop"
+            "command": "bash -c '[ -r \"$0\" ] && . \"$0\"; exit 1' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.sh\" --vendor claude --event Stop"
           }
         ]
       }
