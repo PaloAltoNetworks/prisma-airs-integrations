@@ -46,6 +46,8 @@ export PRISMA_AIRS_PROFILE_NAME="your-profile"
 | [`bash/`](bash/) | `jq` + `curl` | macOS / Linux |
 | [`powershell/`](powershell/) | PowerShell 5.1+ / 7 · no `jq`/`curl` | Windows-native |
 
+**For long texts, take Node.js.** It checks them in pieces of 20,000 characters. bash and PowerShell send a text in one piece, and there Prisma AIRS finds less: with bash 10 of 16 attacks at the end of texts of 50,000 and 100,000 characters, with Node.js 16 of 16.
+
 Each folder is self-contained (engine + wiring + `.claude/`). Shared `example.env` documents every variable; `tests/` runs the same fixtures against all three runtimes.
 
 ## Coverage

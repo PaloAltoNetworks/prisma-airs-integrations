@@ -25,8 +25,17 @@ class H(BaseHTTPRequestHandler):
         card = CARD in body
         try:
             part = json.loads(body)["contents"][0]
+            if not isinstance(part, dict) or not any(part.get(k) for k in ("prompt", "response", "tool_event")):
+                raise ValueError("nothing to scan")
         except (ValueError, KeyError, IndexError, TypeError):
-            part = {}
+            # as the real Prisma AIRS: a request without a text to scan is refused, never answered with "allow"
+            out = b'{"error":{"message":"received wrong request format"}}'
+            self.send_response(400)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         alone = CARD_ALONE in str(part.get("response", ""))
         card = card or alone
         code = any(CODE in str(part.get(k, "")) for k in ("code_response", "code_prompt"))
