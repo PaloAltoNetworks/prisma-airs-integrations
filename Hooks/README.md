@@ -94,6 +94,7 @@ Full detail is in each agent's README. Detection categories: <https://pan.dev/pr
 ## Runtimes
 
 Pick whichever you already have — all three reach the same **allow / block** decision (the nodejs engine adds DLP masking + multi-chunk scanning on top).
+For long texts, take **`nodejs/`**: it checks them in pieces of 20,000 characters, and Prisma AIRS finds more in pieces than in one long text.
 
 | Runtime | Requires | Best for |
 |:--|:--|:--|
