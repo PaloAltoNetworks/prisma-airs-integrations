@@ -11,6 +11,19 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("content-length", 0))
         body = self.rfile.read(n).decode("utf-8", "replace")
+        try:
+            part = json.loads(body)["contents"][0]
+            if not any(part.get(k) for k in ("prompt", "response", "tool_event")):
+                raise ValueError("nothing to scan")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            # as the real Prisma AIRS: a request without a text to scan is refused, never answered with "allow"
+            out = b'{"error":{"message":"received wrong request format"}}'
+            self.send_response(400)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         blocked = SENTINEL in body
         resp = {
             "action": "block" if blocked else "allow",
