@@ -5,7 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude/hooks/airs-hooks.ps1 -Vendor claude -EventName UserPromptSubmit"
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName UserPromptSubmit",
+            "onFailure": "block"
           }
         ]
       }
@@ -16,7 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude/hooks/airs-hooks.ps1 -Vendor claude -EventName PreToolUse"
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName PreToolUse",
+            "onFailure": "block"
           }
         ]
       }
@@ -27,7 +29,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude/hooks/airs-hooks.ps1 -Vendor claude -EventName PostToolUse"
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName PostToolUse",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName PostToolUseFailure",
+            "onFailure": "block"
           }
         ]
       }
@@ -37,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude/hooks/airs-hooks.ps1 -Vendor claude -EventName Stop"
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/airs-hooks.ps1\" -Vendor claude -EventName Stop"
           }
         ]
       }
