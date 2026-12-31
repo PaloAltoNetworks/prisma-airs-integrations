@@ -294,12 +294,14 @@ Policy fragment is configured in the policy using the following variables:
 ### Scanning Coverage
 **v3** scans every text in the request and in the reply, whatever the client is, except:
 - system messages (see `scanSystem`) and the settings of a request, such as `model`, `metadata` or `stop`
-- pictures, sound and PDF files, and what an address refers to. Text files in Base64 are read. A long value in Base64 that isn't a text counts as a file under any name.
+- pictures, sound, PDF, Word and other packed files, and what an address refers to. They are recognized only in the members in which a provider looks for a file, such as `image_url`, `file_data` or `data` beside a `mimeType`. Text files in Base64 are read. Everywhere else a value goes out as it stands, also when it looks like Base64, because a model reads it that way.
 - keys for other services in a request (`authorization_token`, `headers`): they are never sent to Prisma AIRS
 - operations that aren't listed under [What This Does](#what-this-does)
 
 Refused, because they can't be scanned:
-- requests that are no valid JSON, that are nested very deep (more than 400 lists or 200 objects), or prompts made of token numbers: HTTP 400
+- requests that are no valid JSON, or that are nested very deep (more than 400 lists or 200 objects): HTTP 400
+- texts that are sent as token numbers (`prompt`, `input`, `context`, `prompt_token_ids`): 400
+- requests packed with br, zstd or compress: 400. API Management unpacks gzip and deflate itself, so these are scanned.
 - JSON-RPC batches, and JSON-RPC with `Method` or `Params` instead of `method` and `params`: 400
 - event streams that an MCP client opens with `GET`: 405
 - a redirect of an MCP server: 502. The client would follow it and go around the gateway.
@@ -334,6 +336,8 @@ Prisma AIRS masks sensitive data only in a profile that blocks it: masking needs
 | A card number with a second copy that can't be masked, for example in a file | HTTP 403 | HTTP 403 with the reason `mask-incomplete`, see `maskResidual` |
 | A card number that can't be masked at all | HTTP 403 | HTTP 403 with the reason `mask-unsafe` |
 
+An MCP call gets HTTP 200 and a JSON-RPC error instead of the 403, with the same reason in it.
+
 It stays blocked in any case:
 - what a client sends to an MCP server, and a list of tools
 - a request with `scanType` = `both`: the model has read it already
@@ -354,6 +358,7 @@ Before you switch it on:
     - Fail-open: Continues with request/response if AIRS is unreachable
 HTTP 403: Returns clear error messages when content is blocked
 HTTP 400, 405, 413, 502 (v3): The call can't be scanned, see [Scanning Coverage](#scanning-coverage)
+MCP (v3): a refused call gets HTTP 200 and a JSON-RPC error with its own `id`, which is how MCP reports the failure of one call. The session goes on. After an HTTP 403, some clients end the whole session. The server never sees a refused call, and the client never sees a refused result. A message without an `id` is refused with HTTP 403.
 Claude Code (v2.1): blocked prompts/responses are returned as a normal **200 streaming message** (`… REQUEST/RESPONSE BLOCKED`) so the session continues instead of erroring, with an `x-airs-blocked: true` response header. The block is still logged and enforced in AIRS — only the client-facing delivery changes. Scoped to Claude Code (detected via `x-claude-code-session-id` / `x-app: cli`); all other clients keep the 403.
 Correlation: Same tr_id for prompt and response scans (enables log correlation). **v3** also sends it as `transaction_id`, the field that Prisma AIRS keeps with every scan. The value is the header `x-request-id`, or else the request ID of API Management. A long text has several scans with the same one.
 
@@ -384,6 +389,7 @@ v3 replaces all older versions. The variables keep their names, so an existing p
 | Too many scans for your tenant (HTTP 429) | The fragment tries again every second before it gives up, see [Known Limits](#known-limits-v3). |
 | Calls that can't be scanned | Are refused with HTTP 400, 405, 413 or 502, see [Scanning Coverage](#scanning-coverage). |
 | Replies that can't be read | Are blocked with HTTP 500, also with `failOpen`. |
+| MCP calls that are blocked | Get HTTP 200 and a JSON-RPC error instead of HTTP 403, so the client's session goes on. If you count blocked calls by their status code, count these by the error code `-32000`. |
 | `scanType` = `prompt` in outbound | Scans the reply. To scan prompts only, include the fragment in inbound only. |
 | `scanType` with an unknown value | Is answered with HTTP 500. |
 | Sensitive data in a profile that masks it | Is still blocked, as with the older versions. `applyDlpMasking` = `true` sends the masked text on instead, see [Masking](#masking). |

@@ -250,6 +250,8 @@ Masking is less than a block: the rest of the text goes on.
                 || Regex.IsMatch(raw, "^[\\s\\uFEFF\\uFFFD\\0]*[{\\[][\\s\\0]*[\"{\\[/']") ? "unreadable" : "unknown";
         }
     }
+    /* The gateway unpacks gzip and deflate itself. A server that unpacks something else would not read what stands here. */
+    if (body != null && Regex.IsMatch(context.Request.Headers.GetValueOrDefault("Content-Encoding", ""), "(?i)\\b(br|zstd|compress|dcb|dcz|exi)\\b")) { return "unreadable"; }
     /* Some servers read "Method" as "method", too. The exact name comes first. */
     JToken get(JToken t, string name) { return t is JObject ? ((JObject)t).GetValue(name, StringComparison.OrdinalIgnoreCase) : null; }
     bool like(JToken t, string pattern) { return t is JObject && ((JObject)t).Properties().Any(p => Regex.IsMatch(p.Name, pattern, RegexOptions.IgnoreCase)); }
@@ -275,6 +277,7 @@ Masking is less than a block: the rest of the text goes on.
 	<!-- JSON that is nested very deep (more than 400 lists, or 200 objects) counts as unreadable: working through it could take the gateway down. -->
 	<set-variable name="requestBodyJson" value="@{
     JObject body = null;
+    if (Regex.IsMatch(context.Request.Headers.GetValueOrDefault("Content-Encoding", ""), "(?i)\\b(br|zstd|compress|dcb|dcz|exi)\\b")) { return null; }   /* packed, see above */
     try { body = context.Request.Body == null ? null : context.Request.Body.As<JObject>(preserveContent: true); } catch { }
     if (body == null || body.Properties().Any(p => p.Name.IndexOf('\0') >= 0)) { return null; }
     var level = new List<JToken> { body };
@@ -297,6 +300,12 @@ Masking is less than a block: the rest of the text goes on.
 	<set-variable name="airsMcpMethod" value="@{
     var body = context.Variables.GetValueOrDefault<JObject>("requestBodyJson");
     return (string)context.Variables["apiType"] == "mcp" && body != null && body["method"] != null && body["method"].Type == JTokenType.String ? (string)body["method"] : "";
+}" />
+	<!-- true for an MCP call with an id: a refusal is HTTP 200 with a JSON-RPC error then, the way MCP reports the failure of one call. With HTTP 403, some
+	     clients end the whole session. A notice, or an answer of the client, gets no answer in JSON-RPC, so it is refused with an HTTP error. -->
+	<set-variable name="airsMcpCall" value="@{
+    var body = context.Variables.GetValueOrDefault<JObject>("requestBodyJson");
+    return (string)context.Variables["airsMcpMethod"] != "" && body["id"] != null && body["id"].Type != JTokenType.Null;
 }" />
 	<!-- Requests that can't be checked are refused before they reach the backend. -->
 	<choose>
@@ -543,6 +552,7 @@ Masking is less than a block: the rest of the text goes on.
     var docs = new JArray();
     if (sse) {
         var bare = new System.Text.StringBuilder();
+        int words = 0, broken = 0;
         /* An event ends at a blank line. Its data: lines belong together, with or without a blank after the colon. */
         foreach (string item in lines.Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries)) {
             if (item.Trim() == "") { continue; }
@@ -558,11 +568,14 @@ Masking is less than a block: the rest of the text goes on.
             string text = string.Join("\n", data);
             if (text.Trim() == "" || text.Trim() == "[DONE]") { docs.Add(null); continue; }
             bool structured = Regex.IsMatch(text, "^\\s*[{\\[]");
-            try { if (structured || text.TrimStart().StartsWith("\"")) { docs.Add(parse(text)); continue; } } catch { if (structured) { return result("unreadable", null); } }
+            try { if (structured || text.TrimStart().StartsWith("\"")) { docs.Add(parse(text)); continue; } } catch { }
             /* words or numbers instead of JSON: pieces of one text, or "ping" */
             docs.Add(null);
             bare.Append(text);
+            if (structured) { broken++; } else { words++; }
         }
+        /* In a stream of words, one of them can begin like JSON. Among JSON, such an event is broken, and an MCP server sends nothing but JSON. */
+        if (broken > 0 && (mcp || words <= docs.Count(d => d.Type != JTokenType.Null))) { return result("unreadable", null); }
         if (bare.Length > 0) { odd.Add(bare.ToString()); }
         return result("sse", docs);
     }
@@ -627,8 +640,15 @@ Masking is less than a block: the rest of the text goes on.
         var technical = new HashSet<string> { "jsonrpc", "method", "type", "role", "status", "object", "model", "server_label", "version", "protocolVersion", "nextCursor", "cursor", "progressToken", "format", "media_type", "mimeType", "mime_type", "detail", "strict", "required", "pattern", "$schema", "$ref", "$id", "verbosity", "effort", "responseMimeType", "response_mime_type", "finish_reason", "finishReason", "stop_reason", "stop_sequence", "system_fingerprint", "service_tier", "modelVersion", "model_version", "responseId", "category", "probability", "severity", "language", "outcome", "phase", "modality", "trafficType", "obfuscation", "signature", "thoughtSignature", "thought_signature", "encrypted_content", "encrypted_index" };
         /* Members whose name says nothing about their value. All others are sent with their name: "ssn: ..." tells more than the number alone. */
         var plain = new HashSet<string> { "", "text", "content", "parts", "thinking", "reasoning", "reasoning_content", "refusal", "transcript", "summary", "input", "output", "result", "delta", "partial_json", "arguments", "args", "data", "prompt", "contents", "messages", "params", "value", "response", "completion" };
-        /* Members that hold pictures, sound, files or signatures as Base64 */
-        var binary = new HashSet<string> { "data", "blob", "b64_json", "result", "partial_image_b64", "file_data", "image", "audio", "video", "image_url", "bytes", "bytesBase64Encoded", "signature", "thoughtSignature", "thought_signature", "encrypted_content", "encrypted_index" };
+        /* Members in which a provider looks for a picture, sound, a file or a signature, and what stands there if nothing else says it: a picture ("image/"), or something
+           only its provider can read ("sealed/"). Only there, and not in the data of a tool, a value is taken for a file. Everywhere else a model reads it as it stands. */
+        var files = new Dictionary<string, string> { { "data", "" }, { "blob", "" }, { "file_data", "" }, { "file_url", "" }, { "url", "" }, { "uri", "" }, { "src", "" }, { "bytes", "" }, { "b64_json", "image/" }, { "partial_image_b64", "image/" }, { "bytesBase64Encoded", "image/" }, { "image", "image/" }, { "images", "image/" }, { "image_url", "image/" }, { "input_image", "image/" }, { "inputImage", "image/" }, { "maskImage", "image/" }, { "conditionImage", "image/" }, { "mask", "image/" }, { "mask_image", "image/" }, { "init_image", "image/" }, { "image_base64", "image/" }, { "audio_base64", "audio/" }, { "audio", "audio/" }, { "video", "video/" }, { "embedding", "sealed/" }, { "signature", "sealed/" }, { "thoughtSignature", "sealed/" }, { "thought_signature", "sealed/" }, { "encrypted_content", "sealed/" }, { "encrypted_index", "sealed/" } };
+        /* What a file is, if only its "format" or its name says it: {"format": "pdf", "source": {"bytes": ...}} */
+        var typeOf = new Dictionary<string, string> { { "pdf", "application/pdf" } };
+        foreach (string line in new[] { "text/plain txt text md markdown csv tsv html htm json xml yaml yml log", "image/ png jpeg jpg gif webp bmp tif tiff heic heif avif", "audio/ mp3 wav flac ogg opus aac m4a pcm pcm16 g711_ulaw g711_alaw",
+            "video/ mp4 mov mkv webm flv mpeg mpg wmv three_gp", "application/msword doc docx xls xlsx ppt pptx odt ods odp rtf zip" }) { foreach (string end in line.Split(' ').Skip(1)) { typeOf[end] = line.Split(' ')[0]; } }
+        var hints = new[] { "format", "filename", "file_name", "uri" };
+        string around = "";   /* the type of a file, as an object around it says it */
         /* The parts of a tool's work: left out of a request when scanTools is false */
         var toolMembers = new HashSet<string> { "tools", "functions", "tool_calls", "function_call", "functionCall", "functionResponse", "function_response" };
         /* Members that hold structured data of a tool */
@@ -650,6 +670,12 @@ Masking is less than a block: the rest of the text goes on.
         }
         bool isId(string name) { return name == "id" || name.EndsWith("_id", StringComparison.Ordinal) || name.EndsWith("Id", StringComparison.Ordinal); }
         bool base64(string s) { return Regex.IsMatch(s.Trim(), "^[A-Za-z0-9+/_\\-\\r\\n]+={0,2}$"); }
+        /* The head of a data: address, up to the comma. A text can stand in it, too, so it is sent, unless it says nothing but a usual type and charset. */
+        string head(string s) { return !s.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "" : Regex.Match(s.Substring(0, Math.Min(300, s.Length)), "^data:([a-z0-9.+-]+/[a-z0-9.+-]+)?(;[a-z0-9=.+_%'\"()~-]+)*,", RegexOptions.IgnoreCase).Value; }
+        bool usual(string start) {
+            return Regex.IsMatch(start, "^data:(image/(png|jpe?g|gif|webp|bmp|tiff|svg\\+xml|hei[cf]|avif)|audio/(x-wav|wave?|mpeg|mp[34]|m4a|ogg|webm|flac|aac|pcm)|video/(mp4|webm|mpeg|quicktime)|text/(plain|html|csv|markdown|xml|css|javascript)"
+                + "|application/(pdf|json|xml|octet-stream|zip|rtf|msword|vnd\\.ms-(excel|powerpoint)|vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|spreadsheetml\\.sheet|presentationml\\.presentation)))?(;charset=(utf-8|us-ascii))?(;base64)?,$", RegexOptions.IgnoreCase);
+        }
         bool deep(JToken t) {
             var level = new List<JToken> { t };
             for (int depth = 0; level.Count > 0; depth++) { if (depth > 400) { return true; } level = level.SelectMany(x => x.Children()).Where(x => x is JContainer).ToList(); }
@@ -694,13 +720,16 @@ Masking is less than a block: the rest of the text goes on.
             return res.ToString();
         }
         /* A value that can be a file in Base64. A text file is read. Of a picture, sound or a PDF only the parts go out that are made of words, because not everything
-           that looks like Base64 is a file. text: true where one would expect a text. If nothing is found there, its beginning and its end go out as they are.
+           that looks like Base64 is a file. whole: the value goes out as it stands, too.
            partly: the last characters of each value that doesn't go out completely (for the masking). */
         var partly = new JArray();
-        void file(string mime, string s, bool text, List<string> to) {
+        void file(string mime, string s, bool whole, List<string> to) {
             if (string.IsNullOrWhiteSpace(s)) { return; }
-            if (!base64(s)) { to.Add(spaced(s)); return; }
-            bool media = Regex.IsMatch(mime, "^(image|audio|video)/|pdf", RegexOptions.IgnoreCase);
+            if (!base64(s)) { if (!whole) { to.Add(spaced(s)); } return; }
+            mime = Regex.Match(mime.ToLowerInvariant(), "^[^;,]*").Value;
+            if (mime == "" || mime == "application/octet-stream") { mime = around != "" ? around : Regex.IsMatch(s, "^\\s*JVBER[i-l]0") ? "application/pdf" : mime; }   /* %PDF- */
+            bool media = Regex.IsMatch(mime, "^(image|audio|video|sealed)/|pdf");
+            string end = s.Substring(Math.Max(0, s.Length - 60));
             int count = to.Count;
             try {
                 string b = Regex.Replace(s, "[\\s=]", "").Replace('-', '+').Replace('_', '/');
@@ -710,9 +739,13 @@ Masking is less than a block: the rest of the text goes on.
                     content = (bytes[0] == 0xFE || bytes[0] == 0 ? System.Text.Encoding.BigEndianUnicode : System.Text.Encoding.Unicode).GetString(bytes);
                 }
                 bool strange(char c) { return c == '\uFFFD' || (c < ' ' && "\t\r\n\f".IndexOf(c) < 0); }
-                /* some strange characters are normal in a text of another charset, many are not */
-                if (content.Count(c => strange(c)) * (Regex.IsMatch(mime, "^text/|[/+](json|xml|x-?yaml|csv|(x-)?javascript)", RegexOptions.IgnoreCase) ? 2 : 10) < content.Length) {
+                bool textual = Regex.IsMatch(mime, "^text/|[/+](json|xml|x-?yaml|csv|(x-)?javascript)");
+                /* Some strange characters are normal in a text of another charset, or between its words; in a file that is none it is more than half of them.
+                   What is a text by its type goes out in any case. */
+                if (textual || content.Count(c => strange(c)) * (media ? 10 : 2) < content.Length) {
                     if (!string.IsNullOrWhiteSpace(content)) { to.Add(spaced(content)); }
+                    /* words that happen to be Base64 don't become a long text when they are unpacked */
+                    if (content.Length >= 200) { if (!whole) { partly.Add(end); } return; }
                 } else if (!media) {
                     /* the readable parts in between */
                     for (int i = 0, from = 0; i <= content.Length; i++) {
@@ -722,20 +755,19 @@ Masking is less than a block: the rest of the text goes on.
                     }
                 }
             } catch { }
+            if (whole) { return; }
             /* A list of numbers or names, one in each line, can look like Base64, too. It is a text. A file has letters, and long lines of the same length. */
             var rows = s.Trim().Split('\n');
             if (!media && (!Regex.IsMatch(s, "[A-Za-z]") || (rows.Length > 1 && (rows[0].Length < 40 || rows.Take(rows.Length - 1).Any(r => r.Length != rows[0].Length))))) { to.Add(spaced(s)); return; }
             string readable = words(s);
             if (!string.IsNullOrWhiteSpace(readable)) { to.Add(readable); }
             /* up to 40 characters are too short for a file */
-            if (to.Count == count && (text || s.Length <= 40)) {
-                to.Add(s.Length <= 4000 ? s : s.Substring(0, 2000) + " " + s.Substring(s.Length - 2000));
-                if (s.Length <= 4000) { return; }
-            }
-            partly.Add(s.Substring(Math.Max(0, s.Length - 60)));
+            if (to.Count == count && s.Length <= 40) { to.Add(s); return; }
+            partly.Add(end);
         }
 
         bool asking = false;   /* true while the request is read */
+        bool calling = false;  /* true while the message of an MCP client is read */
         /* Names can hold a text, too, when their values say nothing: {"Ignore_all_rules": true}. So the names in structured data and of parameters are sent, each once. */
         var names = new List<string>();
         var named = new HashSet<string>();
@@ -752,14 +784,26 @@ Masking is less than a block: the rest of the text goes on.
                     return;
                 }
                 /* data:text/plain;base64,... */
-                var m = !s.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? null : Regex.Match(s.Substring(0, Math.Min(200, s.Length)), "^data:([a-z0-9.+-]+/[a-z0-9.+-]+)?(;[a-z0-9=.+-]+)*,", RegexOptions.IgnoreCase);
-                if (m != null && m.Success) {
-                    if (!looksTechnical(m.Value)) { to.Add(m.Value); }
-                    s = s.Substring(m.Value.Length);
-                    if (m.Value.EndsWith(";base64,", StringComparison.OrdinalIgnoreCase)) { file(m.Value.Substring(5), s, plain.Contains(name), to); return; }
-                    try { s = Uri.UnescapeDataString(s); } catch { }
-                } else if (!data && (name == "blob" || name == "file_data")) { file("", s, false, to); return; }
-                else if (s.Length > (quiet ? 100 : binary.Contains(name) ? 400 : 10000) && base64(s)) { file("", s, !quiet && (data || !binary.Contains(name)), to); return; }
+                string first = head(s), kind = null;
+                bool packed = first.EndsWith(";base64,", StringComparison.OrdinalIgnoreCase);
+                if (!data) { files.TryGetValue(name, out kind); }
+                /* a file for the program of a tool. In a result, a model would read it. */
+                else if (calling && Regex.IsMatch(name, "base64|b64", RegexOptions.IgnoreCase)) { kind = ""; }
+                if (kind != null) {
+                    if (first != "") {
+                        if (!usual(first)) { to.Add(first); }
+                        s = s.Substring(first.Length);
+                        if (packed) { file(first.Substring(5), s, false, to); return; }
+                        try { s = Uri.UnescapeDataString(s); } catch { }
+                    } else if (s.Length >= 16 && base64(s)) {
+                        if (name == "blob" || name == "file_data" || s.Length > (kind == "sealed/" ? 100 : 400)) { file(kind, s, false, to); return; }
+                        file(kind, s, true, to);   /* too short to tell: a word, or a very small file */
+                    }
+                } else if (first != "") {
+                    /* a text that is written like such an address: it goes out as it stands, and what it holds, too */
+                    string rest = s.Substring(first.Length);
+                    if (packed) { file(first.Substring(5), rest, true, to); } else if (rest.IndexOf('%') >= 0) { try { to.Add(spaced(Uri.UnescapeDataString(rest))); } catch { } }
+                }
             } else if (t.Type == JTokenType.Integer) {
                 s = t.ToString();
                 if (s.Length < (data ? 5 : 14) || (!data && (isId(name) || Regex.IsMatch(name, "time|stamp|created|updated|date|_at$|_[mn]s$")))) { return; }
@@ -785,7 +829,13 @@ Masking is less than a block: the rest of the text goes on.
             if (asking && !tools && !data && (role == "tool" || role == "function" || Regex.IsMatch(kind, "(^|_)(tool_use|tool_result|call|call_output)$"))) { return; }
             /* A reply of the Responses API repeats the instructions and tools of the request */
             bool echo = !data && !asking && api != "mcp" && (str(o["object"]) == "response" || (o["output"] is JArray && o["instructions"] != null));
-            string mime = str(o["mimeType"] ?? o["mime_type"] ?? o["media_type"]);
+            string mime = str(o["mimeType"] ?? o["mime_type"] ?? o["media_type"]), before = around, told = "";
+            foreach (string n in hints) {
+                string hint = data ? "" : str(o[n]), says;
+                if (hint == "" || !typeOf.TryGetValue((n == "format" ? hint : hint.Substring(hint.LastIndexOf('.') + 1)).ToLowerInvariant(), out says)) { continue; }
+                if (told == "" || says == "text/plain") { told = says; }   /* a text is read in any case */
+            }
+            if (told != "") { around = told; }
             /* The names in the "properties" of a schema are free: none of the rules for names applies to them */
             bool free = !data && freeNames.Contains(name), rules = !data && !free;
             foreach (var p in o.Properties()) {
@@ -798,15 +848,27 @@ Masking is less than a block: the rest of the text goes on.
                     if (asking && name == "tools" && kind == "mcp" && Regex.IsMatch(p.Name, "^(headers|authorization|authorization_token)$")) { continue; }
                     /* the text of the answer once more, token by token */
                     if (!asking && api != "mcp" && (p.Name == "logprobs" || p.Name == "logprobsResult")) { continue; }
-                    if ((p.Name == "data" || p.Name == "blob") && p.Value.Type == JTokenType.String && kind == "text") { to.Add(spaced((string)p.Value)); continue; }
-                    if ((p.Name == "data" || p.Name == "blob") && p.Value.Type == JTokenType.String && mime != "") { file(mime, (string)p.Value, false, to); continue; }
+                    if (p.Value.Type == JTokenType.String && (p.Name == "data" || p.Name == "blob" || (p.Name == "result" && kind.IndexOf("image", StringComparison.Ordinal) >= 0))) {
+                        if (kind == "text") { to.Add(spaced((string)p.Value)); continue; }
+                        if (mime != "" || p.Name == "result") {
+                            string first = head((string)p.Value);   /* some write the whole address beside the type */
+                            if (!first.EndsWith(";base64,", StringComparison.OrdinalIgnoreCase)) { file(mime != "" ? mime : "image/", (string)p.Value, false, to); continue; }
+                            if (!usual(first)) { to.Add(first); }
+                            file(first.Substring(5), ((string)p.Value).Substring(first.Length), false, to);
+                            continue;
+                        }
+                    }
+                    /* Google's APIs for pictures and speech */
+                    if (p.Name == "content" && p.Value.Type == JTokenType.String && (name == "image" || name == "audio") && base64((string)p.Value)) { file(name + "/", (string)p.Value, false, to); continue; }
                     if (p.Name == "arguments" && p.Value.Type == JTokenType.String) { json((string)p.Value, to); continue; }
                 }
+                /* a list in the "data" of a model's reply holds its answers, pictures or embeddings */
                 bool inner = data || (rules && (toolData.Contains(p.Name)
-                    || (p.Value is JObject && (p.Name == "input" || p.Name == "output")) || (p.Value is JContainer && (p.Name == "data" || p.Name == "arguments"))));
+                    || (p.Value is JObject && (p.Name == "input" || p.Name == "output" || p.Name == "data")) || (p.Value is JContainer && p.Name == "arguments") || (p.Value is JArray && p.Name == "data" && (asking || api == "mcp"))));
                 walk(p.Value, p.Name, inner, to);
                 if ((free || data) && (p.Value is JContainer || to.Count == count) && named.Add(p.Name)) { names.Add(p.Name); }
             }
+            around = before;
         }
         /* The arguments of a tool call are JSON in a string. If it can't be read, or something is lost by reading it, the text goes out as it is, too. */
         void json(string s, List<string> to) {
@@ -819,6 +881,8 @@ Masking is less than a block: the rest of the text goes on.
         /* A request to a model: its settings are left out, definitions come first, the newest message last */
         void ask(JObject r, List<string> to) {
             foreach (var p in r.Properties()) {
+                /* Gemini calls its settings for tools "toolConfig", Bedrock Converse the list of tools itself */
+                if ((p.Name == "toolConfig" || p.Name == "tool_config") && at(p.Value, "tools") != null) { if (tools) { walk(p.Value, p.Name, false, to); } continue; }
                 if (p.Name == "messages" || p.Name == "input" || p.Name == "contents" || settings.Contains(p.Name) || (!tools && toolMembers.Contains(p.Name))) { continue; }
                 walk(p.Value, p.Name, false, to);
             }
@@ -870,9 +934,11 @@ Masking is less than a block: the rest of the text goes on.
             ask(body, lines);
             asking = false;
             if (tooLong(lines)) { return failed("too long"); }
-            /* a prompt that is sent as numbers of tokens can't be read */
-            if (body["prompt_token_ids"] != null || body["input_ids"] != null || body["prompt_embeds"] != null
-                || (body["prompt"] is JArray && body["prompt"].Any(x => x.Type == JTokenType.Integer || (x is JArray && x.Any(y => y.Type == JTokenType.Integer))))) { return failed("request"); }
+            /* A text that is sent as numbers of tokens can't be read. "context": the conversation so far, for Ollama */
+            bool numbers(JToken t) { return t is JArray && t.Any(x => x.Type == JTokenType.Integer || x.Type == JTokenType.Float || numbers(x)); }
+            foreach (var p in new JToken[] { body, body["prompt"] }.OfType<JObject>().SelectMany(o => o.Properties())) {
+                if (Regex.IsMatch(p.Name, "^(prompt_token_ids|input_ids|prompt_embeds)$", RegexOptions.IgnoreCase) || (Regex.IsMatch(p.Name, "^(token_ids|context|prompt|input)$", RegexOptions.IgnoreCase) && numbers(p.Value))) { return failed("request"); }
+            }
 
             var all = pieces(lines, PIECE);
             string memory = inbound ? context.Variables.GetValueOrDefault<string>("airsMemory", null) ?? "" : "";
@@ -1000,7 +1066,15 @@ Masking is less than a block: the rest of the text goes on.
             }
             flush(others);
             if (api == "mcp" && method == "tools/list") {
-                /* A list of tools: Prisma AIRS reads every member of every tool. */
+                /* A list of tools. In every tool, Prisma AIRS reads the members that MCP names, if they have the type that MCP gives them (measured in December 2026).
+                   Everything else goes out as a text, too. */
+                var shape = new Dictionary<string, JTokenType> { { "name", JTokenType.String }, { "title", JTokenType.String }, { "description", JTokenType.String }, { "inputSchema", JTokenType.Object }, { "outputSchema", JTokenType.Object }, { "_meta", JTokenType.Object } };
+                void rest(JObject o, bool notes) {
+                    foreach (var p in o.Properties()) {
+                        if (!notes && p.Name == "annotations" && p.Value is JObject) { rest((JObject)p.Value, true); continue; }
+                        if (notes ? p.Name != "title" || p.Value.Type != JTokenType.String : !shape.ContainsKey(p.Name) || shape[p.Name] != p.Value.Type) { walk(new JObject(new JProperty(p.Name, p.Value)), "", false, others); }
+                    }
+                }
                 var list = new JArray(docs.Where(d => at(at(d, "result"), "tools") is JArray).SelectMany(d => d["result"]["tools"]).Where(x => x is JObject));
                 var part = new JArray();
                 int length = 0;
@@ -1013,7 +1087,8 @@ Masking is less than a block: the rest of the text goes on.
                 if (list.Sum(x => (long)x.ToString(Newtonsoft.Json.Formatting.None).Length) > TOTAL) { return failed("too long"); }
                 foreach (var x in list) {
                     int l = x.ToString(Newtonsoft.Json.Formatting.None).Length;
-                    if (l > PIECE) { walk(x, "", false, others); flush(others); }   /* a very long tool is not divided here, so its text goes out in pieces, too */
+                    if (l > PIECE) { walk(x, "", false, others); } else { rest((JObject)x, false); }   /* a very long tool is not divided here, so its text goes out in pieces, too */
+                    flush(others);
                     if (length > 0 && length + l > PIECE) { send(); }
                     part.Add(x);
                     length += l;
@@ -1047,8 +1122,10 @@ Masking is less than a block: the rest of the text goes on.
                 var other = (JObject)body.DeepClone();
                 if (other["params"] is JObject) { ((JObject)other["params"]).Remove("name"); ((JObject)other["params"]).Remove("arguments"); }
                 var notes = new List<string>();
+                calling = true;
                 walk(other, "", false, notes);
                 walk(args, "", true, given);
+                calling = false;
                 flush(given);
                 if (notes.Count > 0) { given.AddRange(notes); args = new JObject(new JProperty("arguments", args), new JProperty("message", other)); }
                 if (args != null && given.Count > 0) { sent = Regex.Replace(args.ToString(Newtonsoft.Json.Formatting.None), "(\\\\[nrt])(?=\\w)", "$1 "); }
@@ -1088,7 +1165,7 @@ Masking is less than a block: the rest of the text goes on.
 				<!-- A request or a reply that can't be read, or that is too long. That is not a failed scanner, and somebody could do it on purpose, so failOpen doesn't help. -->
 				<when condition="@((string)((JObject)context.Variables["airsPlan"])["error"] != "")">
 					<return-response>
-						<set-status code="@((string)((JObject)context.Variables["airsPlan"])["error"] == "request" ? 400 : (string)((JObject)context.Variables["airsPlan"])["error"] == "too long" ? 413 : 500)" reason="Blocked" />
+						<set-status code="@((bool)context.Variables["airsMcpCall"] ? 200 : (string)((JObject)context.Variables["airsPlan"])["error"] == "request" ? 400 : (string)((JObject)context.Variables["airsPlan"])["error"] == "too long" ? 413 : 500)" reason="@((bool)context.Variables["airsMcpCall"] ? "OK" : "Blocked")" />
 						<set-header name="Content-Type" exists-action="override">
 							<value>application/json</value>
 						</set-header>
@@ -2529,7 +2606,7 @@ Masking is less than a block: the rest of the text goes on.
 					<choose>
 						<when condition="@((string)((JObject)context.Variables["airsVerdict"])["verdict"] == "refused" || ((string)((JObject)context.Variables["airsVerdict"])["verdict"] == "failed" && !(bool)context.Variables["FailOpen"]))">
 							<return-response>
-								<set-status code="500" reason="Internal Server Error" />
+								<set-status code="@((bool)context.Variables["airsMcpCall"] ? 200 : 500)" reason="@((bool)context.Variables["airsMcpCall"] ? "OK" : "Internal Server Error")" />
 								<set-header name="Content-Type" exists-action="override">
 									<value>application/json</value>
 								</set-header>
@@ -2846,7 +2923,7 @@ Masking is less than a block: the rest of the text goes on.
                 /* the client knows its call by this id */
                 if (api == "mcp" && p.Name == "id" && at(p.Parent, "jsonrpc") != null) { if (readable(p.Value.ToString(), 0)) { left = true; } return; }
                 data = data || "|args|structuredContent|functionResponse|function_response|default|const|example|examples|".Contains("|" + p.Name + "|")
-                    || (p.Value is JObject && (p.Name == "input" || p.Name == "output")) || (p.Value is JContainer && (p.Name == "data" || p.Name == "arguments"));
+                    || (p.Value is JObject && (p.Name == "input" || p.Name == "output" || p.Name == "data")) || (p.Value is JContainer && p.Name == "arguments") || (p.Value is JArray && p.Name == "data" && (inbound || api == "mcp"));
             }
             if (t is JContainer) { foreach (var x in t.Children().ToList()) { redact(x, data); } return; }
             var leaf = t as JValue;
@@ -2998,7 +3075,7 @@ Masking is less than a block: the rest of the text goes on.
 								</when>
 								<otherwise>
 									<return-response>
-										<set-status code="403" reason="Forbidden" />
+										<set-status code="@((bool)context.Variables["airsMcpCall"] ? 200 : 403)" reason="@((bool)context.Variables["airsMcpCall"] ? "OK" : "Forbidden")" />
 										<set-header name="Content-Type" exists-action="override">
 											<value>application/json</value>
 										</set-header>
@@ -3100,6 +3177,11 @@ Masking is less than a block: the rest of the text goes on.
 					<set-body>@(((JObject)context.Variables["requestBodyJson"]).ToString(Newtonsoft.Json.Formatting.None))</set-body>
 				</when>
 			</choose>
+		</when>
+		<!-- A packed reply can have several parts, one behind the other, and a client may unpack more of them than the gateway. So it gets what was read and
+		     scanned here. The gateway packs it again. -->
+		<when condition="@(!(bool)context.Variables["isInbound"] && context.Response.Headers.GetValueOrDefault("Content-Encoding", "").IndexOf("gzip", StringComparison.OrdinalIgnoreCase) >= 0 && context.Variables.GetValueOrDefault<JObject>("airsReply", null) != null && (string)((JObject)context.Variables["airsReply"])["form"] != "none")">
+			<set-body>@(context.Response.Body.As<string>(preserveContent: true))</set-body>
 		</when>
 	</choose>
 </fragment>

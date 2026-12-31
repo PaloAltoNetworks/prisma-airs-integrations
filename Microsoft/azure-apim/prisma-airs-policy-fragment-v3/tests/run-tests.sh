@@ -8,9 +8,10 @@ command -v dotnet >/dev/null || { echo "The .NET SDK is missing: https://dotnet.
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 
 build() {   # build <name> <files of the policies>: compiles their C# expressions
-  mkdir -p "$W/$1"; cp "$H/bench/Bench.csproj" "$H/bench/Run.cs" "$W/$1/"
+  mkdir -p "$W/$1"; cp "$H/bench/Run.cs" "$W/$1/"
+  sed "s#<TargetFramework>[^<]*<#<TargetFramework>net$(dotnet --version | cut -d. -f1).0<#" "$H/bench/Bench.csproj" > "$W/$1/Bench.csproj"   # the version that is installed
   python3 "$H/bench/gen.py" "$W/$1/Expr.g.cs" "${@:2}"
-  dotnet build "$W/$1" -c Release -o "$W/$1/out" -v quiet --nologo -p:TargetFramework="net$(dotnet --version | cut -d. -f1).0" > "$W/$1/log" 2>&1 || { grep "error" "$W/$1/log" | sort -u | head -20; exit 1; }
+  dotnet build "$W/$1" -c Release -o "$W/$1/out" -v quiet --nologo > "$W/$1/log" 2>&1 || { grep "error" "$W/$1/log" | sort -u | head -20; exit 1; }
 }
 xml() { python3 "$H/bench/toxml.py" "$1" "$2"; }   # the runner needs well-formed XML
 
