@@ -2,7 +2,7 @@
 
 V2 is the `PANW-AIRS` SharedFlow in [`../sharedflow/`](../sharedflow/), added by pull request #57. v3 replaces it under the same name. V2 is frozen: its code gets no more changes, not even security fixes ([CHANGELOG.md](../CHANGELOG.md)). It keeps V2's FlowCallout parameters and setting names, so existing proxies keep calling it, but its defaults are stricter, some answers change, and streaming routes need the request leg in a new place.
 
-This note lists what stays, what changes and what to do, then what changes from v3 to v3.1, from v3.1 to v3.2 and from v3.2 to v3.2.1. Its last section defines the findings A01 to A39 that [README.md](README.md), [VERIFICATION.md](VERIFICATION.md) and the unit tests cite.
+This note lists what stays, what changes and what to do, then what changes from v3 to v3.1, from v3.1 to v3.2, from v3.2 to v3.2.1 and from v3.2.1 to v3.2.2. Its last section defines the findings A01 to A39 that [README.md](README.md), [VERIFICATION.md](VERIFICATION.md) and the unit tests cite.
 
 ---
 
@@ -234,6 +234,21 @@ We recommend this update. It means deploying the SharedFlow again, with `deploy.
 - **Chat Completions, reasoning:** `reasoning_details` and `thinking_blocks`, which OpenRouter and LiteLLM add to a message, and a `reasoning` or `reasoning_content` that isn't a string are scanned in a reply, and an assistant turn's reasoning in a request when `scanMessageRoles` adds `assistant`. They are never masked, and one reasoning that comes under several of these names is scanned and counted once. A client that asked for a stream now gets the two lists back with the rest of the message.
 - **Streams:** in a reply put back together from a stream's pieces, such as Gemini's `streamGenerateContent` without `alt=sse`, a thought, the answer, a refusal, a tool call, a tool result, metadata and a citation are each scanned as a text of their own, so none runs into the next. The pieces of one text still go on without a break; a piece that is white space alone is now kept.
 - **Time:** a data URI with a long run of base64 padding, and a header, path or `stream` value with a long run of spaces or slashes, are read in time that grows in step with their length.
+
+---
+
+## v3.2.1 to v3.2.2
+
+We recommend this update. As for v3.2.1, it means deploying the SharedFlow again and nothing else: no setting, default or message changes. What changes (the unit cases carry `V322-`):
+
+- **An unfinished answer is no finished verdict.** Prisma AIRS can block, or allow, and report in the same answer that another detection failed or timed out (`error`, `timeout`, an entry in `errors`, or the category `error` or `timeout`). The text may then hold more than what was found:
+  - with `applyDlpMasking=true`, a block for sensitive data alone stays a block, where v3.2.1 forwarded the masked text;
+  - a block on the reply leg that names only the prompt withholds the reply, where v3.2.1 let it through;
+  - an allow with an entry in `errors` is a scanner failure, as one with `error` or `timeout` already was, and follows `failOpen`;
+  - with `failOpen=true`, a scanner failure whose answer carries a masked copy is refused all the same. Prisma AIRS had found something, and the text would go on as it is.
+- **A block that names only the prompt** also withholds the reply when Prisma AIRS found something to mask in it.
+- **Masking:** a masked copy that names 1,000 places or more, over all patterns, isn't applied, and the content is blocked.
+- **The log:** `note` says why something is refused that went on before: "not masked: ...", "only the prompt was flagged, but ..." or "failOpen does not apply, because ...".
 
 ---
 

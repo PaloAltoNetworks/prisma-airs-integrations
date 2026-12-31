@@ -6,6 +6,20 @@ Each version of this integration, newest first.
 - **A new version can change behaviour,** and nothing changes in your deployment until you deploy it yourself. Before you upgrade, read the version's **Changes you'll notice** and **Security** below, and [MIGRATION.md](sharedflow-v3/MIGRATION.md), which lists every change.
 - **To hear about a new version,** subscribe to this file's feed, which is meant to change only when a version is released: https://github.com/PaloAltoNetworks/prisma-airs-integrations/commits/main/Gateways/api-gateways/apigee/CHANGELOG.md.atom
 
+## 3.2.2 (2026-12-31)
+
+A fix release of the SharedFlow in [`sharedflow-v3/`](sharedflow-v3/). We recommend updating, which means deploying the SharedFlow again and nothing else: no setting changes ([MIGRATION.md, v3.2.1 to v3.2.2](sharedflow-v3/MIGRATION.md#v321-to-v322)).
+
+**Fixed**
+- When Prisma AIRS blocks and also reports that a detection failed or timed out, the content stays blocked. Before, a block for sensitive data alone still became a mask (with `applyDlpMasking=true`), and a block that named only the prompt still let the reply through.
+- An allow with an entry in `errors` is a failed scan, like one with `error` or `timeout`.
+- With `failOpen=true`, a failed scan doesn't let content through in which Prisma AIRS had already found something to mask.
+- A block that names only the prompt no longer lets a reply through in which Prisma AIRS found something to mask.
+- A masked copy that names 1,000 places or more isn't applied: the content is blocked.
+
+**Changes you'll notice**
+- In these cases content that went on before is refused. The log's `note` says why.
+
 ## 3.2.1 (2026-12-17)
 
 A fix release of the SharedFlow in [`sharedflow-v3/`](sharedflow-v3/). We recommend updating, which means deploying the SharedFlow again and nothing else: no setting changes ([MIGRATION.md, v3.2 to v3.2.1](sharedflow-v3/MIGRATION.md#v32-to-v321)).

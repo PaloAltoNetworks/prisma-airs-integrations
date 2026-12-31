@@ -15,7 +15,7 @@ It reads five APIs, streamed and not, tool calls included:
 
 It fails closed by default: content that Prisma AIRS can't scan, or that v3 can't inspect, is refused, not passed. The few things it passes unscanned, such as an LLM reply outside 2xx and a request with no body, are each logged ([What v3 doesn't read, refuses or passes](#what-v3-doesnt-read-refuses-or-passes)).
 
-This is v3, phases 1 to 3: phase 2 reads MCP completely, batches included, and phase 3 adds the [operations settings](#operations) and [flow hooks](#flow-hooks). v3.1 can also authenticate to Prisma AIRS with an [OAuth 2.0 token](#oauth-20-tokens) instead of the API key. v3.2 fixes what a review of v3.1 found, from example proxies that anyone could call to field limits Prisma AIRS counts in bytes ([New in v3.2](#new-in-v32)). v3.2.1 reads JSON's escapes before a scan ([Escapes](#escapes)). Each version's changes are in the folder's [CHANGELOG.md](../CHANGELOG.md); only the newest version gets changes. It keeps V2's SharedFlow name and FlowCallout parameters, so existing proxies keep calling it, but its defaults are stricter and some answers change. Read [MIGRATION.md](MIGRATION.md) before you upgrade. V2 stays in [`../sharedflow/`](../sharedflow/).
+This is v3, phases 1 to 3: phase 2 reads MCP completely, batches included, and phase 3 adds the [operations settings](#operations) and [flow hooks](#flow-hooks). v3.1 can also authenticate to Prisma AIRS with an [OAuth 2.0 token](#oauth-20-tokens) instead of the API key. v3.2 fixes what a review of v3.1 found, from example proxies that anyone could call to field limits Prisma AIRS counts in bytes ([New in v3.2](#new-in-v32)). v3.2.1 reads JSON's escapes before a scan ([Escapes](#escapes)). v3.2.2 masks nothing, and takes no reply for clean, on an answer in which a detection failed or timed out. Each version's changes are in the folder's [CHANGELOG.md](../CHANGELOG.md); only the newest version gets changes. It keeps V2's SharedFlow name and FlowCallout parameters, so existing proxies keep calling it, but its defaults are stricter and some answers change. Read [MIGRATION.md](MIGRATION.md) before you upgrade. V2 stays in [`../sharedflow/`](../sharedflow/).
 
 ---
 
@@ -340,7 +340,7 @@ v3 reads each setting from the flow variable of that name, and in [hook mode](#f
 | `type` (FlowCallout parameter) | `user-prompt` | `user-prompt`, `response-prompt`, `both`, exactly as written | The leg. `user-prompt` scans the request before it is forwarded. `response-prompt` scans the reply before it reaches the client, with the prompt as context. `both`, on the reply leg, judges the prompt and the reply together, so a detection in either blocks the reply; the prompt has reached the model by then. On MCP, the request's own scans run first, then the reply's, all in the 8 scan slots (a request with no body, such as a `GET` or a `DELETE`, has none): a request tool event that the reply's tool event repeats within `maxScanChars` is judged once, and a batch of 5 text requests needs 10 scans, so it is refused, or with `onScanError=allow` the request scans past the slots pass unscanned, logged. Any other value refuses, and so does a value that names the other leg |
 | `apiFormat` (FlowCallout parameter) | unset | `openai-chat`, `openai-responses`, `anthropic`, `gemini`, `mcp` | The API, for a route whose path suffix doesn't name it. Used only when the path doesn't decide. `mcp` also makes the route an MCP route, so that a refusal with no JSON-RPC body to go by is a JSON-RPC error, and a GET for an event stream gets 405 |
 | `scanType` | unset | `prompt`, `response`, `both` | V2's form of `type`, read only when `type` is unset. It must match the leg too |
-| `failOpen` | `false` | `true`, `false` | What happens when Prisma AIRS gives no verdict: no answer within 5 seconds, a refused connection or certificate, an HTTP status other than 200, 400 or 413, or a 200 without a clean `allow` or `block`. `false` refuses. **`true` lets the content pass unscanned**, logged. v3.2: a 400 that names a field of the scan request itself is refused either way, since those fields come from the client |
+| `failOpen` | `false` | `true`, `false` | What happens when Prisma AIRS gives no verdict: no answer within 5 seconds, a refused connection or certificate, an HTTP status other than 200, 400 or 413, or a 200 without a clean `allow` or `block`. `false` refuses. **`true` lets the content pass unscanned**, logged. v3.2: a 400 that names a field of the scan request itself is refused either way, since those fields come from the client. v3.2.2: an answer that carries a masked copy is refused either way, since Prisma AIRS had found something before a detection failed or timed out |
 | `onScanError` | `block` | `block`, `allow` | What happens to content v3 can't inspect: an endpoint it doesn't read, a body that isn't JSON or isn't the shape its path names, duplicate keys, a body the flow can't see, a body or scan text over the size limits, an LLM request with nothing v3 can read, an event-stream reply, an MCP batch over `mcpBatchLimit`, an MCP leg that needs more than 8 scans, a body on an MCP route that isn't JSON-RPC, a WebSocket upgrade, an ambiguous path, or an HTTP 400 or 413 from Prisma AIRS. `block` refuses. **`allow` lets all of it pass unscanned**, logged; content over `maxScanChars` then passes with no scan at all, unless `truncationFailClosed=false`, which still scans part of it. On an MCP leg of several scans, a gap counts for its own scan only: `allow` lets that scan pass unscanned and the others still run, and past 8 scans the first 8 still run |
 | `failClosedOnUnknown` | unset (refuses, as `true` does) | `true`, `false` | V2's setting, still read. `true` is the same as `onScanError=block`. **`false` lets requests to endpoints v3 doesn't read, and their replies, pass unscanned**, logged; a path with a trailing slash counts as such an endpoint. A body v3 can't read at an endpoint it does read is still refused, and so is a body on an MCP route that isn't a JSON-RPC message or batch. When both are set, `onScanError` wins |
 | `scanMessageRoles` | `user` | a comma-separated list of `user`, `tool`, `system`, `developer`, `assistant` | What the request leg reads besides user turns and tool results, which it always reads. `system` (or `developer`) adds system text: system and developer messages, Anthropic's top-level `system`, Gemini's `systemInstruction` and the Responses API's `instructions`. A message with role `system` inside Anthropic's `messages` is read like a user turn, whatever this setting says. `assistant` adds the assistant's earlier turns, its tool calls and a prefill. Any other word refuses |
@@ -506,7 +506,7 @@ On the reply leg, v3 reads:
 
 On LLM traffic, the prompt, as it was forwarded (masked, if v3 masked it), goes with the reply as context, in the same `contents` entry. Prisma AIRS judges only the last entry of `contents` (K3, K4), so v3 always sends one.
 
-On LLM traffic, a block whose detections are all the prompt's lets the reply through, logged, when the request leg allowed or masked that prompt: only the reply's own detections block it. With `type=both`, the prompt's detections count too. MCP text goes as a prompt with no context, so its `prompt.*` detections are the reply's own and this rule never applies to it.
+On LLM traffic, a block whose detections are all the prompt's lets the reply through, logged, when the request leg allowed or masked that prompt: only the reply's own detections block it. When a detection failed or timed out, or Prisma AIRS found something to mask in the reply, this rule lets nothing through (v3.2.2). With `type=both`, the prompt's detections count too. MCP text goes as a prompt with no context, so its `prompt.*` detections are the reply's own and this rule never applies to it.
 
 ### MCP messages
 
@@ -628,12 +628,13 @@ The model then answers in JSON. v3 scans the whole reply and sends it back as on
 Prisma AIRS decides what is sensitive, and can return a masked copy of the scanned text. v3 forwards that copy instead of the original:
 
 - when the verdict is allow and carries a masked copy, as V2 did; or
-- when the verdict is block, every detection is sensitive data (`dlp`), and `applyDlpMasking=true`.
+- when the verdict is block, every detection is sensitive data (`dlp`), no detection failed or timed out (v3.2.2), and `applyDlpMasking=true`.
 
 v3 writes a masked copy back only where it can do so exactly: the copy must have the scanned text's length, with every separator in place, and each field gets its own stretch of it. Otherwise the content is blocked, because partial masking can leak. In particular, a mask becomes a block when:
 
 - the masked text touches text v3 reads but never rewrites: tool calls, decoded payloads, the JSON of images and files, citations and annotations, reasoning text, audio transcripts;
 - it shows only once a text's [escapes](#escapes) are read, so it has no place in the text as it was sent (v3.2.1);
+- the copy names 1,000 places or more (v3.2.2);
 - the reply carries log probabilities, whose tokens would still spell the original;
 - the reply arrived as an event stream;
 - the traffic is MCP: arguments to mask are refused (`-32001`), and results to mask are withheld;
@@ -824,7 +825,7 @@ The offline suite runs the SharedFlow's own XML and JavaScript in an emulator of
 node test/run.js --v3
 ```
 
-The last line reads `v3: <n> pass, 0 fail` (1141 cases in v3.2.1; `node test/run.js --v3 --auth=bearer` runs 1101 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
+The last line reads `v3: <n> pass, 0 fail` (1176 cases in v3.2.2; `node test/run.js --v3 --auth=bearer` runs 1136 of them in bearer mode). [test/README.md](test/README.md) explains the suite, its options and its case labels.
 
 ---
 
@@ -955,7 +956,7 @@ Every JavaScript step runs with a `timeLimit` and `continueOnError=true`. Ten of
 | `examples/airs-mcp-guard/apiproxy/` | The MCP example proxy |
 | `deploy.sh`, `example.env` | The deploy script and its settings file |
 | `test/` | The offline unit suite: [test/README.md](test/README.md) |
-| [MIGRATION.md](MIGRATION.md) | Moving from V2 or from an earlier v3, the findings A01 to A39, and what v3.2 and v3.2.1 change |
+| [MIGRATION.md](MIGRATION.md) | Moving from V2 or from an earlier v3, the findings A01 to A39, and what v3.2, v3.2.1 and v3.2.2 change |
 | [VERIFICATION.md](VERIFICATION.md) | Each claim and where it was measured, and the measurement ids (L1, K3 and so on) that these pages cite |
 
 ---

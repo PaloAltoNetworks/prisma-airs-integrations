@@ -179,6 +179,13 @@ fn parse_detector_error_on_allow_is_incomplete() {
     assert_eq!(parse_verdict(200, body, Leg::Prompt).unwrap_err(), ScanError::Incomplete(vec!["dlp:error".to_string()]));
     let by_category = br#"{"action":"allow","category":"timeout","error":false,"timeout":false,"errors":[]}"#;
     assert!(matches!(parse_verdict(200, by_category, Leg::Prompt), Err(ScanError::Incomplete(_))));
+    let by_entry = br#"{"action":"allow","category":"benign","error":false,"timeout":false,
+        "errors":[{"content_type":"prompt","feature":"pi","status":"timeout"}]}"#;
+    assert_eq!(parse_verdict(200, by_entry, Leg::Prompt).unwrap_err(), ScanError::Incomplete(vec!["pi:timeout".to_string()]));
+    let with_mask = br#"{"action":"allow","category":"benign","errors":[{"content_type":"prompt","feature":"pi","status":"timeout"}],
+        "prompt_masked_data":{"data":"XXXX","pattern_detections":[{"pattern":"Tax Id","locations":[[0,3]]}]}}"#;
+    assert_eq!(parse_verdict(200, with_mask, Leg::Prompt).unwrap_err(), ScanError::IncompleteWithMask(vec!["pi:timeout".to_string()]));
+    assert_eq!(parse_verdict(200, with_mask, Leg::Response).unwrap_err(), ScanError::Incomplete(vec!["pi:timeout".to_string()]));
 }
 
 #[test]

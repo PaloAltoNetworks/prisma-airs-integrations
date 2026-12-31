@@ -3306,7 +3306,7 @@ dependencies = [
 
 [[package]]
 name = "prisma_airs_guardrails"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "httpmock",

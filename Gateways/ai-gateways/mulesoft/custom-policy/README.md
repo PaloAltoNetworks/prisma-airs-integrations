@@ -140,7 +140,7 @@ Tested on the managed gateway on 8 November, through three plain instances with 
 * A configured Security Profile
 * A Prisma AIRS API Key (from an API Intercept application). Keys are bound to a region; use that region's endpoint.
 * To build:
-  * Rust stable with the `wasm32-wasip1` target;
+  * [rustup](https://rustup.rs): `rust-toolchain.toml` makes it install and use Rust 1.99.0 with the `wasm32-wasip1` target. Rust 1.100 and 1.101 can't link MuleSoft's PDK 1.10.0;
   * Anypoint CLI 4 with the PDK plugin (PDK 1.10);
   * `make`;
   * Docker on Linux x86, for the Local Mode tests.
@@ -196,7 +196,7 @@ Through the API Manager API, the same apply is one call:
 curl -sS -X POST \
   "https://anypoint.mulesoft.com/apimanager/api/v1/organizations/YOUR_ORG_ID/environments/YOUR_ENV_ID/apis/YOUR_API_INSTANCE_ID/policies" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "content-type: application/json" \
-  -d '{"groupId":"YOUR_ORG_ID","assetId":"prisma-airs-guardrails","assetVersion":"1.0.1",
+  -d '{"groupId":"YOUR_ORG_ID","assetId":"prisma-airs-guardrails","assetVersion":"1.0.2",
        "configurationData":{"airsApiKey":"YOUR_API_KEY_HERE",
                             "airsEndpoint":"https://service.api.aisecurity.paloaltonetworks.com",
                             "profile":"YOUR_PROFILE_NAME",
@@ -229,7 +229,7 @@ On the managed gateway:
 | Scan Prompts | `scanRequests` | `true` | Scan each prompt before it is forwarded. |
 | Scan Responses | `scanResponses` | `true` | Scan each reply before it reaches the client. |
 | Enforcement Mode | `enforcementMode` | `enforce` | `monitor` scans and records every verdict and never blocks. See Know before you deploy. |
-| When Prisma AIRS Is Unavailable | `onApiError` | `block` | `block` answers 503, or JSON-RPC error `-32003` on MCP traffic. `allow` passes the traffic unscanned and logs it. |
+| When Prisma AIRS Is Unavailable | `onApiError` | `block` | `block` answers 503, or JSON-RPC error `-32003` on MCP traffic. `allow` passes the traffic unscanned and logs it. With Apply DLP Masking on, there is one exception: a detection failed or timed out, but Prisma AIRS had already found something to mask, in a text that could be masked in place or in a stream. Then the answer is a 503 here, too. |
 | When Content Cannot Be Inspected | `onScanError` | `block` | `block` answers 403, or JSON-RPC error `-32001` on MCP traffic. `allow` passes it and logs it, an MCP batch over MCP Batch Limit included. |
 
 Under **Advanced Configuration** (`advancedConfiguration`):
@@ -243,7 +243,7 @@ Under **Advanced Configuration** (`advancedConfiguration`):
 | Scanned Message Roles | `scanMessageRoles` | `[user]` | Add `system` to close system-prompt injection, and `tool` to scan tool results. Every user turn is always scanned. |
 | Maximum Scanned Characters | `maxScanChars` | `100000` | The most characters sent in one scan. A text counts as it was sent, without what reading its escapes adds. On a Model Proxy each leg is one scan, and a prompt counts every user turn. On an MCP server instance each message of a batch and each answer is its own scan, and a tool event counts its arguments and its result together. Prisma AIRS accepts up to 2 MB per scan; a text that passes that only once its escapes are read counts as over the limit. |
 | Block Content Over the Limit | `truncationFailClosed` | `true` | `false` scans part of it and logs it: the newest text of a prompt, the first part of a reply or of an MCP message. |
-| Apply DLP Masking | `applyDlpMasking` | `false` | The security profile decides what is sensitive and whether Prisma AIRS returns a masked copy: the tested profile, set to block sensitive data with masking, returned its block verdict together with a masked copy of the text. Prisma AIRS cannot change the traffic itself. This setting decides whether the gateway forwards that masked copy instead of blocking, for block verdicts that are only about sensitive data; off, they are blocked. In a prompt it goes back into every turn it came from, so data in an earlier turn reaches the model masked too. It needs each scanned piece to be a plain text field, and Prisma AIRS to keep the text's length, which it did in every test; otherwise, and on a streamed reply, such a verdict is a block (403). So is one about data that shows only where an escape was read, because the field has no place for that mask, and one about data in a chat model's reasoning or an audio reply's transcript, which are never rewritten; a text beside these two is masked all the same. On MCP traffic it never applies. |
+| Apply DLP Masking | `applyDlpMasking` | `false` | The security profile decides what is sensitive and whether Prisma AIRS returns a masked copy: the tested profile, set to block sensitive data with masking, returned its block verdict together with a masked copy of the text. Prisma AIRS cannot change the traffic itself. This setting decides whether the gateway forwards that masked copy instead of blocking, for block verdicts that are only about sensitive data; off, they are blocked. In a prompt it goes back into every turn it came from, so data in an earlier turn reaches the model masked too. It needs each scanned piece to be a plain text field, and Prisma AIRS to keep the text's length, which it did in every test; otherwise, and on a streamed reply, such a verdict is a block (403). So is one that comes with a detection that failed or timed out, because the text may then hold more than what was found, and one whose masked copy names 1,000 places or more (1.0.2). So is one about data that shows only where an escape was read, because the field has no place for that mask, and one about data in a chat model's reasoning or an audio reply's transcript, which are never rewritten; a text beside these two is masked all the same. On MCP traffic it never applies. |
 | Application Name Suffix | `appNameSuffix` | | `HR-Chatbot` makes `app_name` `MuleSoft-HR-Chatbot`. |
 | User Header / User Claim | `userHeader` / `userClaim` | | The end user, sent as `app_user`. A claim is read from a token that a JWT validation policy has already verified, and it takes precedence over the header. |
 | Session Header / Session Claim | `sessionHeader` / `sessionClaim` | `x-session-id` / | The conversation, sent as `session_id`. The header takes precedence over the claim; on MCP traffic, `Mcp-Session-Id` comes before both. |
@@ -256,7 +256,7 @@ Under **Advanced Configuration** (`advancedConfiguration`):
 
 ### Upgrading
 
-A new version is picked up only when you remove the policy and apply it again, and that includes a new implementation of the same version. Editing the applied policy keeps the old implementation. Version 1.0.1 changes the implementation only: the definition and the settings are those of 1.0.0.
+A new version is picked up only when you remove the policy and apply it again, and that includes a new implementation of the same version. Editing the applied policy keeps the old implementation. Versions 1.0.1 and 1.0.2 change the implementation only: the definition and the settings are those of 1.0.0.
 
 Apply again straight after removing, with a complete configuration. On the managed gateway:
 
@@ -273,8 +273,8 @@ make unit
 make itest
 ```
 
-- **`make unit`** runs 300 unit tests on the scanning logic in `core/`, a plain Rust crate with no gateway dependency. They cover format detection, prompt and reply extraction for every format, stream reassembly, MCP message classification and what each leg scans, how data URIs, base64, providers' inline files and MCP's binary slots are read, how JSON's escapes are read, the AIRS request and verdict contract (tool events included), the decision table, error bodies, the breaker and the cache. The reply fixtures were recorded from the live providers and from Prisma AIRS.
-- **`make itest`** runs the Local Mode harness: 80 cases against Omni Gateway 1.12.12 in Docker. The gateway is set up with a TLS mock of Prisma AIRS and a mock upstream that replays the recorded replies and plays an MCP server. The harness needs Docker on Linux x86. The cases cover:
+- **`make unit`** runs 303 unit tests on the scanning logic in `core/`, a plain Rust crate with no gateway dependency. They cover format detection, prompt and reply extraction for every format, stream reassembly, MCP message classification and what each leg scans, how data URIs, base64, providers' inline files and MCP's binary slots are read, how JSON's escapes are read, the AIRS request and verdict contract (tool events included), the decision table, error bodies, the breaker and the cache. The reply fixtures were recorded from the live providers and from Prisma AIRS.
+- **`make itest`** runs the Local Mode harness: 83 cases against Omni Gateway 1.12.12 in Docker. The gateway is set up with a TLS mock of Prisma AIRS and a mock upstream that replays the recorded replies and plays an MCP server. The harness needs Docker on Linux x86. The cases cover:
   - blocks on both legs in every format, streamed and not;
   - fail-closed behavior and every preset;
   - masking, across turns too;
