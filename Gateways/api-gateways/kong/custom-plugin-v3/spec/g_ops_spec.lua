@@ -21,7 +21,8 @@ describe("G1 — a large request body must not be answered with a flat 400", fun
                      airs = { {action="allow"}, {action="allow"} } }
     expect.nil_(r.error)
     expect.nil_(r.exit, "ordinary multi-turn / RAG traffic must not 400")
-    expect.len(r.scans, 2, "and it must actually be scanned, not waved through")
+    expect.eq(r.state.body_read_limit, 8388608)
+    expect.eq(r.serialize.airs.scans[1].scans, 3, "and it must actually be scanned, in pieces, not waved through")
   end)
 
   it("a body past the operator's own ceiling fails closed, not open", function()
@@ -51,7 +52,7 @@ describe("G1 — a large request body must not be answered with a flat 400", fun
 
   it("a genuinely malformed body is still a 400 — the two are different failures", function()
     local r = H.run{ config = H.cfg.base(),
-                     request = { body_error = "invalid json body" },
+                     request = { raw_body = "{\"messages\": [" },
                      airs = { {action="allow"} } }
     expect.truthy(r.exit)
     expect.eq(r.exit.status, 400)
@@ -241,7 +242,8 @@ describe("G5 — the scan size cap", function()
   end)
 
   it("'truncated' is only claimed when we truncated AND scanned", function()
-    local big = string.rep("a", 30000)
+    -- 400 scans of 100 characters are the most for one text
+    local big = string.rep("word ", 10000)
     local r = sse_run(big, { sse_max_scan_chars = 100, sse_truncation_fail_closed = true,
                              sse_set_observability_headers = true })
     expect.truthy(r.exit, "fail-closed means blocked")
@@ -250,7 +252,7 @@ describe("G5 — the scan size cap", function()
   end)
 
   it("and IS claimed when we truncated and scanned anyway", function()
-    local big = string.rep("a", 30000)
+    local big = string.rep("word ", 10000)
     local r = sse_run(big, { sse_max_scan_chars = 100, sse_truncation_fail_closed = false,
                              sse_set_observability_headers = true })
     expect.nil_(r.exit)
@@ -261,17 +263,17 @@ describe("G5 — the scan size cap", function()
     local r = H.run{
       config = H.cfg.base{ sse_max_scan_chars = 100, sse_truncation_fail_closed = true },
       request = { body = H.body.chat{{"user","hi"}} },
-      upstream = { body = H.body.openai_response(string.rep("z", 5000)) },
+      upstream = { body = H.body.openai_response(string.rep("word ", 10000)) },
       airs = { {action="allow"}, {action="allow"} },
     }
-    expect.truthy(r.exit, "a 5000-char non-streamed completion was uncapped and silently uninspectable")
+    expect.truthy(r.exit, "a 50,000-char non-streamed completion is more than 400 scans of 100 characters")
   end)
 
   it("and to an MCP tool output", function()
     local r = H.run{
       config = H.cfg.base{ sse_max_scan_chars = 100, sse_truncation_fail_closed = true },
       request = { body = H.body.mcp_call("read_file", { path = "/x" }, 3) },
-      upstream = { body = H.body.mcp_result({ text = string.rep("z", 5000) }, 3) },
+      upstream = { body = H.body.mcp_result({ text = string.rep("word ", 10000) }, 3) },
       airs = { {action="allow"}, {action="allow"} },
     }
     expect.truthy(r.exit, "a tool that returns a large file is the exfiltration case, not the edge case")
@@ -280,12 +282,12 @@ end)
 
 -- ---------------------------------------------------------------------------
 describe("G6 — per-request state belongs to this plugin, not to every plugin", function()
-  it("the request body is carried in kong.ctx.plugin", function()
+  it("what the response phase needs is carried in kong.ctx.plugin", function()
     local r = H.run{ config = H.cfg.base(),
                      request = { body = H.body.chat{{"user","hi"}} },
                      upstream = { body = H.body.openai_response("ok") },
                      airs = { {action="allow"}, {action="allow"} } }
-    expect.truthy(r.plugin_ctx.request_body, "two instances on one route clobbered each other")
+    expect.eq(r.plugin_ctx.asked, "llm", "two instances on one route clobbered each other")
     expect.nil_(r.shared.request_body, "the shared namespace is not ours to write to")
     expect.nil_(r.shared.is_mcp)
     expect.nil_(r.shared.mcp_bypassed)

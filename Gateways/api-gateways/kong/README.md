@@ -13,7 +13,7 @@ The contents of this repository are community examples and reference implementat
 | [Custom Plugin (v1)](custom-plugin/) | ✅ | ✅ | ❌ | ✅ (via AI Gateway) | LLM-only traffic, full ai-proxy compatibility |
 | [Custom Plugin (v2 — MCP-aware)](custom-plugin-v2/) | ✅ | ✅ | ✅ | ⚠️ (OpenAI + Bedrock Converse native) | LLM + MCP `tools/call` inspection |
 | [Request Callout](../../ai-gateways/kong/request-callout/) | ✅ | ❌ | ❌ | ❌ | Kong Konnect SaaS, OpenAI only |
-| [Custom Plugin (v3)](custom-plugin-v3/) | ✅ | ✅ | ✅ | ✅ (native, 9 shapes) | Full MCP method coverage, buffered SSE, DLP, and a test suite |
+| [Custom Plugin (v3)](custom-plugin-v3/) | ✅ | ✅ | ✅ | ✅ (any provider) | The one to start with: every text in requests, replies and streams, all of MCP, masking instead of a block, and a test suite |
 | [AI Gateway 2.x Policies](../../ai-gateways/kong/ai-gateway/) | ✅ | ✅ (buffered) | ⚠️ (MCP `tools/call`, request leg) | ✅ (any AI Model) | Kong **AI Gateway 2.x**, configuration only — no plugin to install |
 
 ### Which Kong product each one targets
@@ -44,14 +44,14 @@ Kong's AI Proxy plugin normalizes requests/responses to OpenAI format. See [cust
 
 v2 detects JSON-RPC 2.0 MCP requests and scans `tools/call` as AIRS `tool_event` payloads in both directions. MCP control messages (`initialize`, `tools/list`, etc.) are bypassed. See [custom-plugin-v2 README](custom-plugin-v2/README.md) for details.
 
-v3 extends this to the rest of the MCP surface. Every method carrying caller-chosen or
-server-supplied text is scanned on both legs — `resources/read`, `prompts/get`,
-`completion/complete`, `sampling/createMessage`, `elicitation/create` and vendor extensions —
-and denials are returned in-protocol as JSON-RPC errors carrying the caller's own request id,
-so a client session survives a block. Tool *catalogues* are scanned on the way back, which is
-the tool-poisoning surface: a malicious tool description in a `tools/list` reply, or poisoned
-`instructions` in an `initialize` reply, is refused before it reaches the model. Only genuinely
-content-free control messages (`ping`, `notifications/*`) are bypassed. See
+v3 extends this to the rest of the MCP surface. Every message that carries text is scanned on
+both legs — `resources/read`, `prompts/get`, `completion/complete`, `sampling/createMessage`,
+`elicitation/create`, vendor extensions, notifications, and what a server sends on a stream of
+its own — and denials are returned in-protocol as JSON-RPC errors carrying the caller's own
+request id, so a client session survives a block. Tool *catalogues* are scanned on the way back,
+which is the tool-poisoning surface: a malicious tool description in a `tools/list` reply, or
+poisoned `instructions` in an `initialize` reply, is refused before it reaches the model. A
+message without any text, such as `ping`, costs no scan. See
 [custom-plugin-v3 README](custom-plugin-v3/README.md#mcp-method-coverage) for the measured matrix.
 
 On **AI Gateway 2.x** the reachable surface is narrower and the limit is the platform's, not

@@ -24,16 +24,16 @@ local M = handler()
 -- ---------------------------------------------------------------------------
 describe("exported surface", function()
   it("every group the handler advertises is present", function()
-    for _, group in ipairs({ "_sse", "_profile", "_mcp", "_limit", "_cache", "_breaker" }) do
+    for _, group in ipairs({ "_read", "_profile", "_mask", "_cache", "_breaker" }) do
       expect.truthy(M[group], group .. " must be exported")
     end
   end)
 
   it("nothing advertised is nil — an exported nil is a silently skipped test", function()
     local missing = {}
-    for _, group in ipairs({ "_sse", "_profile", "_mcp", "_limit", "_cache", "_breaker" }) do
+    for _, group in ipairs({ "_read", "_profile", "_mask", "_cache", "_breaker" }) do
       for name, fn in pairs(M[group]) do
-        if type(fn) ~= "function" then missing[#missing + 1] = group .. "." .. name end
+        if type(fn) ~= "function" and type(fn) ~= "table" then missing[#missing + 1] = group .. "." .. name end
       end
     end
     expect.eq(#missing, 0, "not functions: " .. table.concat(missing, ", "))
@@ -41,152 +41,154 @@ describe("exported surface", function()
 end)
 
 -- ---------------------------------------------------------------------------
-describe("_limit — characters are not bytes", function()
-  local L = M._limit
+describe("_read — characters are not bytes", function()
+  local R = M._read
 
   it("counts codepoints, not bytes", function()
-    expect.eq(L.utf8_len("hello"), 5)
-    expect.eq(L.utf8_len("ğüşiöç"), 6, "two bytes each in UTF-8")
-    expect.eq(L.utf8_len("日本語"), 3, "three bytes each")
-    expect.eq(L.utf8_len(""), 0)
+    expect.eq(R.utf8_len("hello"), 5)
+    expect.eq(R.utf8_len("ğüşiöç"), 6, "two bytes each in UTF-8")
+    expect.eq(R.utf8_len("日本語"), 3, "three bytes each")
+    expect.eq(R.utf8_len(""), 0)
   end)
 
   it("truncates on a codepoint boundary, never mid-character", function()
-    local cut = L.utf8_sub("ğüşiöç", 3)
-    expect.eq(L.utf8_len(cut), 3)
+    local cut = R.utf8_sub("ğüşiöç", 3)
+    expect.eq(R.utf8_len(cut), 3)
     expect.eq(cut, "ğüş", "a byte-index cut would hand AIRS invalid UTF-8")
   end)
 
   it("returns the whole string when it is already under the cap", function()
-    expect.eq(L.utf8_sub("short", 100), "short")
-  end)
-
-  it("apply_scan_limit measures in characters too", function()
-    local turkish = string.rep("ğ", 300)          -- 600 bytes, 300 characters
-    expect.falsy(L.apply_scan_limit(turkish, 400, true).exceeded)
-    expect.truthy(L.apply_scan_limit(turkish, 200, true).exceeded)
-  end)
-
-  it("fail-closed yields no text at all, so nothing partial can be scanned by accident", function()
-    local r = L.apply_scan_limit(string.rep("a", 100), 10, true)
-    expect.truthy(r.blocked)
-    expect.nil_(r.text)
-  end)
-
-  it("fail-open yields exactly the cap", function()
-    local r = L.apply_scan_limit(string.rep("a", 100), 10, false)
-    expect.falsy(r.blocked)
-    expect.eq(L.utf8_len(r.text), 10)
-  end)
-
-  it("limit_payload reaches into a tool_event, not just the top level", function()
-    local payload = { contents = { { tool_event = { input = "x", output = string.rep("z", 100) } } } }
-    local ok, field = L.limit_payload({ sse_max_scan_chars = 10, sse_truncation_fail_closed = true }, payload)
-    expect.falsy(ok)
-    expect.eq(field, "tool_event.output")
+    expect.eq(R.utf8_sub("short", 100), "short")
   end)
 end)
 
 -- ---------------------------------------------------------------------------
-describe("_mcp — protocol classification", function()
-  local P = M._mcp
+describe("_read — the JSON reader", function()
+  local J = M._read.json
 
-  it("an LLM body is never MCP, however it is shaped", function()
-    expect.falsy(P.is_mcp_request{ messages = {}, jsonrpc = "2.0", method = "tools/call" })
-    expect.falsy(P.is_mcp_request{ input = "hi", method = "tools/call" })
-    expect.falsy(P.is_mcp_request("a string"))
-    expect.falsy(P.is_mcp_request(nil))
+  it("knows the place of every value that can be masked", function()
+    local s = '{"a": [123, "zwei \\u00fc", true, 7], "b": {}}'
+    local d = J.read(s)
+    local list = J.get(d, "a")
+    expect.eq(s:sub(list[1].from, list[1].to), "123")
+    expect.eq(s:sub(list[2].from, list[2].to), '"zwei \\u00fc"')
+    expect.eq(list[2].v, "zwei ü")
+    expect.eq(list[3].v, "true")
+    expect.eq(list[4].v, "7")
+    expect.eq(J.get(d, "b").t, "object")
   end)
 
-  it("a batch is recognised, and reports that it is one", function()
-    local is_mcp, method, batch = P.is_mcp_request{ { jsonrpc = "2.0", method = "tools/call", id = 1 } }
-    expect.truthy(is_mcp)
-    expect.truthy(batch, "a batch has no single id to echo on a denial")
-    -- The method is deliberately nil for a batch. There is no such thing as
-    -- "the" method of a batch, so returning the FIRST member's would let that
-    -- single value classify -- and bypass -- every other member.
-    expect.eq(method, nil, "a batch has no single method, and pretending it does is the bypass")
+  it("a list of short numbers has no entry for each of them, and gives them out when they are needed", function()
+    for _, text in ipairs({ "[0.0123, -1.5e-05 ,7]", "[1,2]", "[ 1234,\n0 ]" }) do
+      local s = '{"x": ' .. text .. "}"
+      local list = J.get(J.read(s), "x")
+      expect.eq(#list, 0)
+      expect.eq(list.numbers, select(2, text:gsub(",", "")) + 1)
+      expect.eq(J.write(J.read(s)), '{"x":' .. text .. "}")
+      local each = J.each_number(list)
+      expect.len(each, list.numbers)
+      for _, n in ipairs(each) do expect.eq(s:sub(n.from, n.to), n.v) end
+    end
+    -- these can mean something, or are no list of numbers
+    for _, text in ipairs({ "[1]", "[12345,1]", "[1,-1234]", "[1e5,1]", '[1,"a"]', "[1,[2]]", "[]" }) do
+      expect.nil_(J.get(J.read('{"x": ' .. text .. "}"), "x").numbers, text)
+    end
+    for _, text in ipairs({ "[1 2]", "[1,,2]", "[1,2,]", "[,1,2]", "[1,2 3,]", "[1.2.3,4]", "[1-2,3]", "[e-5,1]", "[1,-]", "[1,2", "[1e,2]", "[1,2}" }) do
+      expect.nil_(J.read('{"x": ' .. text .. "}"), text)
+    end
+  end)
+
+  it("a text may have only so many values", function()
+    expect.nil_(J.read("[" .. string.rep('"a",', 100) .. '"b"]', { left = 50 }))
+    expect.eq(select(2, J.read("[" .. string.rep('"a",', 100) .. '"b"]', { left = 50 })), "too many values")
+    -- tiny ones cost nothing
+    expect.truthy(J.read('{"x":[' .. string.rep("true,{},[],7,", 1000) .. "0]}", { left = 50 }))
+  end)
+
+  it("reads escapes, pairs of halves and half a pair", function()
+    expect.eq(J.read('"\\ud83d\\ude00"').v, "\240\159\152\128")
+    expect.eq(J.read('"\\ud83d x"').v, "\239\191\189 x")
+    expect.eq(J.read('"\\n\\t\\/\\"\\\\"').v, '\n\t/"\\')
+  end)
+
+  it("keeps both members with the same name, and says so", function()
+    local d, _, twice = J.read('{"a":1,"a":2}')
+    expect.len(d, 2)
+    expect.truthy(twice)
+    expect.falsy(select(3, J.read('{"a":1,"b":{"a":2}}')))
+  end)
+
+  it("refuses what another program may read differently", function()
+    for _, s in ipairs({ "", "{", '{"a"}', '{"a":1,}', "[1,]", "[1 2]", '{a:1}', "'a'", '"a', '"\\x"', '"\\u12"', "nul", "NaN", "{} {}", "[1] // x", string.rep("[", 201) .. string.rep("]", 201) }) do
+      expect.nil_(J.read(s), "must not be read: " .. s:sub(1, 20))
+    end
+    expect.truthy(J.read(string.rep("[", 200) .. string.rep("]", 200)))
+  end)
+
+  it("writes a value back without losing anything", function()
+    expect.eq(J.write(J.read('{"a": [], "b": {}, "n": 12345678901234567890, "f": 4111111111111111.0, "s": "x\\ty"}')),
+              '{"a":[],"b":{},"n":12345678901234567890,"f":4111111111111111,"s":"x\\ty"}')
+  end)
+
+  it("a number in plain digits", function()
+    local D = M._read.digits
+    for v, want in pairs({ ["4111111111111111"] = "4111111111111111", ["4111111111111111.0"] = "4111111111111111", ["4.111111111111111e15"] = "4111111111111111",
+                           ["-4111111111111111.00"] = "-4111111111111111", ["41111111111111110e-1"] = "4111111111111111", ["12.5"] = "12", ["1e999"] = "1e999" }) do
+      expect.eq((D(v)), want, v)
+    end
+  end)
+end)
+
+-- ---------------------------------------------------------------------------
+describe("_read — which message is MCP", function()
+  local function messages(s) return M._read.mcp_messages(M._read.json.read(s)) end
+
+  it("a request, a notification, an answer and an error of JSON-RPC 2.0", function()
+    for _, s in ipairs({ '{"jsonrpc":"2.0","id":1,"method":"x"}', '{"jsonrpc":"2.0","method":"x"}', '{"jsonrpc":"2.0","id":1,"result":{}}', '{"jsonrpc":"2.0","id":1,"error":{}}', '{"JSONRPC":"2.0","Method":"x"}' }) do
+      expect.truthy(messages(s), s)
+    end
+  end)
+
+  it("nothing else: a payment with a method, JSON-RPC 1.0, a chat", function()
+    for _, s in ipairs({ '{"method":"card"}', '{"jsonrpc":"1.0","method":"x"}', '{"jsonrpc":"2.0"}', '{"jsonrpc":"2.0","method":5}', '{"messages":[]}', "[]", "5" }) do
+      expect.nil_(messages(s), s)
+    end
   end)
 
   it("a batch is only a batch if EVERY member is a real envelope", function()
-    -- One member short of valid JSON-RPC means this is not a batch, and it must
-    -- fall to the ordinary path where its content IS inspected -- never to the
-    -- MCP path, where classification would decide what to skip.
-    expect.falsy(P.is_mcp_request{ { jsonrpc = "2.0", method = "tools/call", id = 1 },
-                                   { hello = "world" } })
-    expect.falsy(P.is_mcp_request{ { jsonrpc = "2.0", method = "ping" },
-                                   { jsonrpc = "1.0", method = "tools/call" } })
-    -- and a member smuggling an LLM body shape disqualifies it too
-    expect.falsy(P.is_mcp_request{ { jsonrpc = "2.0", method = "ping" },
-                                   { jsonrpc = "2.0", method = "x", messages = {} } })
+    local list, batch = messages('[{"jsonrpc":"2.0","method":"ping"},{"jsonrpc":"2.0","id":1,"method":"tools/call"}]')
+    expect.len(list, 2)
+    expect.truthy(batch, "a batch has no single id to echo on a denial")
+    expect.nil_(messages('[{"jsonrpc":"2.0","method":"ping"},{"hello":"world"}]'), "everything in it is scanned as a prompt then")
   end)
 
-  it("every LLM body shape the extractor reads disqualifies a body from MCP", function()
-    -- The guard must name every body shape extract_prompt reads, all five: a
-    -- prompt parked in `contents`/`message`/`prompt` alongside a catalogue
-    -- method would otherwise be forwarded with nothing scanned.
-    for _, field in ipairs({ "messages", "input", "contents", "message", "prompt" }) do
-      local body = { jsonrpc = "2.0", method = "tools/list" }
-      body[field] = "x"
-      expect.falsy(P.is_mcp_request(body), field .. " must lose to the LLM path")
-    end
+  it("an operator can only add control methods", function()
+    local C = M._read.is_operator_control_method
+    local config = { mcp_control_methods_extra = { "vendor/ping", "tools/list" } }
+    expect.truthy(C(config, "vendor/ping"))
+    expect.falsy(C(config, "tools/list"))
+    expect.falsy(C(config, {}), "method is client-controlled and need not be a string")
+    expect.falsy(C({}, "vendor/ping"))
+  end)
+end)
+
+-- ---------------------------------------------------------------------------
+describe("_read — the events of a stream", function()
+  local E = M._read.read_events
+
+  it("CRLF, several data lines, a final event without a blank line", function()
+    local s = "event: a\r\nid: 1\r\ndata: one\r\ndata: two\r\n\r\ndata:three"
+    local list = E(s)
+    expect.len(list, 2)
+    expect.len(list[1].data, 4)
+    expect.eq(s:sub(list[1].data[3], list[1].data[4]), "two")
+    expect.eq(list[1].others[2], "id: 1")
+    expect.eq(s:sub(list[2].data[1], list[2].data[2]), "three", "the blank behind the colon is optional")
   end)
 
-  it("every notification is no-content, not only the six that were listed", function()
-    for _, m in ipairs({ "notifications/initialized", "notifications/message",
-                         "notifications/resources/updated", "notifications/anything/new" }) do
-      expect.truthy(P.is_no_content(m), m)
-    end
-    expect.falsy(P.is_no_content("tools/call"))
-    expect.falsy(P.is_no_content(nil))
-    expect.falsy(P.is_no_content({}), "method is client-controlled and need not be a string")
-  end)
-
-  it("catalogue methods are the ones whose RESPONSE is the payload", function()
-    expect.truthy(P.is_catalogue("tools/list"))
-    expect.truthy(P.is_catalogue("initialize"))
-    expect.falsy(P.is_catalogue("tools/call"))
-  end)
-
-  it("prompt_text pulls the model-facing text out of a sampling request", function()
-    local t = P.prompt_text("sampling/createMessage", {
-      systemPrompt = "sys",
-      messages = { { role = "user", content = { type = "text", text = "one" } },
-                   { role = "assistant", content = "two" } },
-    })
-    expect.contains(t, "sys"); expect.contains(t, "one"); expect.contains(t, "two")
-  end)
-
-  it("and returns nil rather than an empty string when there is none", function()
-    expect.nil_(P.prompt_text("sampling/createMessage", { messages = {} }))
-    expect.nil_(P.prompt_text("elicitation/create", { message = "" }))
-    expect.nil_(P.prompt_text("sampling/createMessage", 5), "params is client-controlled")
-    expect.nil_(P.prompt_text("tools/call", { name = "x" }),
-                "AIRS accepts tools/call as a tool event, so it is scanned as one; pulling " ..
-                "prompt text out of it would mask a mis-route as a working scan")
-    expect.truthy(P.prompt_text("vendor/unknownMethod", { q = "text" }),
-                  "a method AIRS refuses as a tool event must still yield scannable text, " ..
-                  "or it fails closed on an API incompatibility having inspected nothing")
-  end)
-
-  it("result_text picks the frame answering OUR id out of several", function()
-    local sse =
-      "data: " .. cjson.encode{ jsonrpc="2.0", method="notifications/progress" } .. "\n\n" ..
-      "data: " .. cjson.encode{ jsonrpc="2.0", id=99, result={ content={ type="text", text="wrong one" } } } .. "\n\n" ..
-      "data: " .. cjson.encode{ jsonrpc="2.0", id=7,  result={ content={ type="text", text="right one" } } } .. "\n\n"
-    expect.eq(P.result_text(sse, 7), "right one")
-  end)
-
-  it("falls back to the latest result-bearing frame when no id matches", function()
-    local sse = "data: " .. cjson.encode{ jsonrpc="2.0", id=1, result={ ok=true } } .. "\n\n"
-    expect.truthy(P.result_text(sse, 42))
-  end)
-
-  it("returns nil for a reply with nothing in it, rather than an empty pass", function()
-    expect.nil_(P.result_text("", 1))
-    expect.nil_(P.result_text("data: [DONE]\n\n", 1))
-    expect.nil_(P.result_text("not json at all", 1))
-    expect.nil_(P.result_text("null", 1), "cjson decodes null to a TRUTHY sentinel")
+  it("a line that is no field makes the stream unreadable", function()
+    expect.nil_(E("data: a\n\nsomething else\n\n"))
+    expect.nil_(E(": comment\226\128\168data: hidden\n\n"), "some clients end a line at U+2028")
   end)
 end)
 

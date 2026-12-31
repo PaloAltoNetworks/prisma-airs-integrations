@@ -1,10 +1,10 @@
--- A6: sse_provider = "raw".
+-- A6: a stream of a provider nobody has written an extractor for.
 --
--- "raw" means "a provider we have no extractor for". It does not mean "send the
--- wire format": a table.concat over the undecoded frames would put every brace,
--- quote, key and enum in front of AIRS as prose. That is the same
--- false-positive class as the measured source_code finding — the detectors end
--- up reading scaffolding instead of content.
+-- What goes out is the text, not the wire format: every brace, quote, key and enum
+-- in front of AIRS would be read as prose. That is the same false-positive class as
+-- the measured source_code finding — the detectors end up reading scaffolding
+-- instead of content. (Until 0.4.0 this needed sse_provider = "raw". Every stream is
+-- read this way now, and the setting has no effect.)
 
 local H = require("spec.helpers.harness")
 local cjson = require("cjson")
@@ -63,24 +63,16 @@ describe("A6 — the raw provider sends text, not wire format", function()
     expect.contains(H.contents(r, 2).response, "deeply nested answer")
   end)
 
-  it("a metadata-only stream reconstructs to nothing, and that is a gap not a pass", function()
+  it("a stream with nothing but technical members has no text, and that is no gap: all of it was read", function()
     local r = raw_run({ cjson.encode{ id = "x", index = 0, finish_reason = "stop" } })
-    expect.truthy(r.exit, "zero text from a non-empty stream means we did not understand it")
+    expect.nil_(r.exit)
+    expect.len(r.scans, 1)
   end)
 
-  it("a cyclic or absurdly deep structure cannot hang a worker", function()
-    -- Not reachable via cjson.decode, but the walker is a general one and the
-    -- next caller may not be. Drive it directly.
-    local saved = package.loaded["resty.http"]
-    package.loaded["resty.http"] = { new = function() return {} end }
-    local M = assert(loadfile((os.getenv("KAP_ROOT") or ".") ..
-                              "/plugin/prisma-airs-intercept/handler.lua"))()
-    package.loaded["resty.http"] = saved
-
-    local t = { text = "top" }
-    local node = t
-    for _ = 1, 200 do node.child = { text = "deep" }; node = node.child end
-    local ok, out = pcall(M._sse.collect_strings, t)
-    expect.truthy(ok, "must not recurse without a bound: " .. tostring(out))
+  it("an absurdly deep structure is refused, it can't hang a worker", function()
+    local deep = string.rep('{"a":', 5000) .. "1" .. string.rep("}", 5000)
+    local r = raw_run({ deep })
+    expect.nil_(r.error)
+    expect.eq(r.exit.status, 403)
   end)
 end)

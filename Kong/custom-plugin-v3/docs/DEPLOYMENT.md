@@ -15,7 +15,7 @@ than as a mistake.
 | Sees | the caller's raw provider body | `ai-proxy`'s OpenAI-normalised body |
 | Runs after | jwt, key-auth, oauth2, acl, rate-limiting | all of the above, **and** `ai-proxy` |
 | MCP | yes — tool events, catalogue scanning, JSON-RPC denials¹ | no |
-| SSE | buffered reassembly, three providers | refuses streaming unless explicitly allowed |
+| SSE | buffered reassembly, any provider | refuses streaming unless explicitly allowed |
 
 If the route has `ai-proxy` on it and you want to scan what the model actually
 received after normalisation, use `-postproxy`. Otherwise use the primary.
@@ -46,7 +46,7 @@ entry, so **installing the v3 primary replaces v1 or v2 on that gateway** — it
 not run alongside it. There is one plugin by that name on a data plane, and the files
 on disk decide which one it is.
 
-Two consequences an operator has to plan for:
+Three consequences an operator has to plan for:
 
 | | v1 | v2 | v3 primary |
 |---|:---:|:---:|:---:|
@@ -60,10 +60,18 @@ Two consequences an operator has to plan for:
    *earlier*. The "Runs after" row in §1 states where 890 lands: after `jwt`,
    `key-auth`, `oauth2`, `acl` and `rate-limiting`, and before Kong's AI plugin band
    at ~760-780. Re-read your route's plugin list against that before cutting over.
-2. **Your existing plugin config stays valid, and that is the trap.** v3's schema is
-   a strict superset — 42 declared fields against v2's 16 and v1's 8, with none
-   removed or renamed — so a config row written for v1 or v2 still loads. What it
-   does not carry is any opinion about the 26 fields v3 adds, so those take their
+2. **Three settings of v1 and v2 need a change first.** Kong refuses the config
+   otherwise. `kong config parse` shows it before the cut-over.
+
+   | In v1 or v2 | v3 wants | Why |
+   |---|---|---|
+   | `profile_claim` without `fallback_profile_name` | `fallback_profile_name`, for example with the value of `profile_name`, which v2 took in this case | The profile for a caller without the claim has to be named. |
+   | `profile_claim` without `profile_claim_map` | `profile_claim_map` or `profile_claim_allow` | v2 took the claim's value as the name of the profile. Whoever holds a token would choose the profile. |
+   | `api_endpoint` with `http://` | `https://` | The API key travels in a header. |
+3. **All other settings stay valid, and that is the trap.** v3 knows every setting of
+   v1 and v2 under the same name — 44 declared fields against v2's 15 and v1's 7 — so
+   a config row written for them still loads. What it
+   does not carry is any opinion about the 29 fields v3 adds, so those take their
    defaults the moment you cut over. Four of them change behaviour on a route that
    previously had none: `scan_responses` defaults to **true**, so the response leg
    starts being scanned and can now refuse a reply that used to pass (§4d);
@@ -97,7 +105,7 @@ Use this plugin where the bundled one demonstrably does not reach:
 |---|---|---|
 | Prompt scanning on LLM routes | yes | yes |
 | Response scanning, **buffered** reply | yes | yes |
-| Response scanning, **streamed** reply (`stream: true`) | **no — the `OUTPUT` phase is skipped, silently** | yes for OpenAI Chat, OpenAI Responses and Anthropic Messages; any other stream shape is a scan gap and fails closed under `auto` |
+| Response scanning, **streamed** reply (`stream: true`) | **no — the `OUTPUT` phase is skipped, silently** | yes, streams of any format; one that can't be read completely is a scan gap and fails closed |
 | Vault-referenced key | yes | yes (`referenceable`, `encrypted`) |
 | Fail-open / fail-closed switch | yes | yes (`on_scan_error`, `on_api_error`) |
 | **Prometheus / Kong metrics** | yes — custom metrics | **no** — see below |
@@ -135,14 +143,9 @@ from setting stream=true in their request"* — and if you run
 those routes have prompt-only coverage.
 
 This plugin reassembles the stream and scans it instead, which is why the row
-splits. Be equally precise about its limit: `sse_provider` defaults to `auto`,
-which recognises OpenAI Chat, OpenAI Responses and Anthropic Messages. A stream
-it does not recognise — Gemini `alt=sse`, Cohere v2 — reconstructs to nothing,
-which is a scan gap, which **fails closed**: a 403 on every response, not a
-silent pass. `sse_provider = "raw"` is the opt-out, harvesting string values from
-the frames and scanning that best-effort text. Choose deliberately: silently
-unscanned is the failure mode this plugin is built to avoid, and a 403 that
-surprises an operator is the price.
+splits. It doesn't need to know the format: the pieces that belong together are found by
+their way through the events. What can't be read completely -- a line that is no SSE, or
+JSON that breaks off -- is a scan gap, which **fails closed**: a 403, not a silent pass.
 
 The audit reaches the same conclusion about MCP on its own terms: the bundled
 plugin "does **not** parse JSON-RPC; it has no notion of MCP `tools/call`, no
@@ -188,7 +191,7 @@ sketch is not an evaluation:
   own error behaviour and it is not the two switches documented in §4b.
 - **`cache` is not this plugin's verdict cache.** Ours is deliberately
   allow-only, keyed on (tenant, endpoint, profile, leg, truncation settings,
-  content), and disabled outright under masking. A general-purpose cache node
+  content), and never holds an answer that came with a mask. A general-purpose cache node
   expressing those semantics is exactly what an evaluation would need to
   confirm, and we have not.
 - **No `vault` node.** An earlier version of this section listed `vault` among
@@ -214,40 +217,33 @@ this chain:
 ai-prompt-guard  →  ai-pii-sanitizer  →  prisma-airs-intercept  →  ai-proxy
 ```
 
-**That chain cannot occur, and printing it was worse than saying nothing** — an
-operator who installed a sanitizer on the strength of it would believe raw
-prompts no longer leave the gateway while they still did. Two independent
-reasons:
+**That is not the order Kong uses.** An operator who installed a sanitizer on the
+strength of it would believe raw prompts no longer leave the gateway while they still
+did. Kong runs `access` handlers in *descending* priority. This plugin's primary lineage
+is `PRIORITY = 890`; Kong's AI plugin family sits in the ~760-780 band (`ai-proxy` 770,
+`ai-prompt-guard` 771, the sanitizer alongside them). So the real order is **this plugin
+first**, then the AI plugins — the inverse of the arrow for the two boxes that matter.
+The "Runs after" row in §1 has always said so: it lists only `jwt`, `key-auth`, `oauth2`,
+`acl` and `rate-limiting`, and never claimed to run after any AI plugin.
 
-1. **Priority.** Kong runs `access` handlers in *descending* priority. This
-   plugin's primary lineage is `PRIORITY = 890`; Kong's AI plugin family sits in
-   the ~760-780 band (`ai-proxy` 770, `ai-prompt-guard` 771, the sanitizer
-   alongside them). So the real order is **this plugin first**, then the AI
-   plugins — the inverse of the arrow for the two boxes that matter. The "Runs
-   after" row in §1 has always said so: it lists only `jwt`, `key-auth`,
-   `oauth2`, `acl` and `rate-limiting`, and never claimed to run after any AI
-   plugin.
-2. **Which bytes get read.** A sanitizer redacts by rewriting the *upstream*
-   request (`kong.service.request.set_raw_body`). Both lineages of this plugin
-   read the *client* request — `kong.request.get_body(...)` — which still returns
-   the original bytes. So even if you forced the ordering, this plugin would
-   read and transmit the unredacted prompt.
+**What this plugin reads is the body as it stands at its turn.** If a plugin that runs
+*earlier* has rewritten the request (`kong.service.request.set_raw_body`), the new text is
+scanned, and the new text goes on. Measured with `pre-function` in front, on 3.4, 3.9 and
+3.14 for the primary and on 3.14 for the companion. What a plugin changes *later* is not
+scanned.
 
-The `-postproxy` flavor at `PRIORITY = 760` runs below `ai-proxy`, but reason 2 applies
-to it unchanged, so it does not solve this either.
+**So there are three ways to keep raw prompts away from AIRS:** redact them before Kong,
+in the client or the application; redact them in a step that runs before this plugin (a
+plugin of your own with a higher priority, or Kong Enterprise's
+[dynamic plugin ordering](https://developer.konghq.com/gateway/entities/plugin/#dynamic-plugin-ordering));
+or use an AIRS deployment model where the scanner is inside your own boundary. We have not
+tested this plugin together with Kong's own sanitizer: check in Strata Cloud Manager what
+the scans really contain. Sending the text is how the verdict is obtained: an inspector
+that never sees the content cannot detect anything in it.
 
-**What is actually true.** Sending the text is how the verdict is obtained: AIRS
-is the inspector, and an inspector that never sees the content cannot detect
-anything in it. If your data-governance position is that raw prompts must not
-leave the gateway at all, then the control has to sit **before Kong** — a
-client-side or app-side redaction step — or you use an AIRS deployment model
-where the scanner is inside your own boundary. It is not something plugin
-ordering inside Kong can give you.
-
-`apply_dlp_masking` is **not** a substitute either, and for a different reason:
-it redacts using the masked copy AIRS returns, so it acts on the way *back*. It
-protects the model and the client from text AIRS flagged; it cannot protect AIRS
-from the text.
+`apply_dlp_masking` is **not** a substitute:
+it redacts using the masked copy AIRS returns. It protects the model and the client from
+text AIRS flagged; it cannot protect AIRS from the text.
 
 (Kong's Enterprise sanitizer is `ai-sanitizer` — "AI Sanitizer", 3.9+. The
 earlier text here named an `ai-pii-sanitizer`, which is not a plugin you can
@@ -273,6 +269,11 @@ What follows from that:
   Clients still work; the token-by-token *appearance* is gone.
 * This is inherent to scanning output. You cannot block what you have already
   streamed to the client.
+* `response_buffering: false` on the route doesn't change that: the reply is still
+  read as a whole, scanned, and delivered in one piece.
+* The same goes for a stream that `ai-proxy` serves. In Kong 3.11 to 3.15, `ai-proxy` asks
+  Kong to pass a stream on unbuffered; this plugin keeps the buffering on for its routes.
+  If a reply should ever go by without being scanned, the log says so (`airs.gaps`).
 * `scan_responses = false` saves the AIRS round trip and the scan. **It does not
   restore streaming** — the buffering comes from the handler existing.
 
@@ -284,32 +285,37 @@ Your actual options:
 | Streaming UX, prompt scanning only | put the plugin on a route **without** response scanning needs and use the Konnect-serverless `request-callout` flavor (`plugin/request-callout/`), which has no response phase |
 | Streaming UX, response scanning | not available in Kong's plugin model. Scan asynchronously off a log-phase copy and accept detection-after-the-fact |
 
-The SSE support that *is* here — provider-aware frame reconstruction, scan
-limits, fail-closed truncation — is about scanning a buffered stream correctly,
-not about streaming it through.
+The SSE support that *is* here is about scanning a buffered stream correctly, not
+about streaming it through.
 
-**Which streams it can reconstruct, and the escape hatch.** `sse_provider`
-defaults to `auto`, which recognises three frame shapes: OpenAI Chat
-(`choices[].delta`), OpenAI Responses (`response.*` events) and Anthropic
-Messages (`content_block_*` / `message_*`, including `thinking_delta`). That is
-narrower than the nine request shapes the plugin parses, and the difference is
-deliberate — a stream shape nobody has reconstructed is a shape nobody has
-verified. A stream `auto` does not recognise reconstructs to nothing, which the
-plugin reports as a scan gap, which under the default `on_scan_error = "block"`
-returns **403 on every response**. That is fail-closed working as designed, and
-on a Gemini `alt=sse` or Cohere v2 route it will look exactly like an AIRS
-outage until you know to check here.
+**Which streams it can read.** All of them that are SSE with JSON in it: OpenAI Chat and
+Responses, Anthropic Messages, Gemini, Cohere, Ollama and others, and also JSON lines and a
+stream that comes as one JSON list. The pieces of a text are recognized by their way
+through the events (the names, and `index` for the place in a list), joined, and scanned as
+one text. The rest of the events is scanned once.
 
-Two ways out, and they are not equivalent. `sse_provider = "raw"` harvests the
-string values out of every frame and scans that best-effort text — real coverage,
-no shape knowledge, and some structural noise in what AIRS sees. Setting
-`on_scan_error = "allow"` instead turns the same route into an unscanned one,
-which is the failure mode this plugin exists to avoid. Prefer `raw`.
+AWS Bedrock `ConverseStream` is the exception: it returns
+`application/vnd.amazon.eventstream`, a binary format. That can't be read here, so it is a
+scan gap and fails closed.
 
-Note that AWS Bedrock `ConverseStream` never reaches this path at all: it
-returns `application/vnd.amazon.eventstream`, not `text/event-stream`, so it is
-not treated as SSE and `sse_provider = "raw"` does not apply to it. It fails
-closed through the ordinary unrecognised-response-shape gap instead.
+---
+
+## 1e. Kong versions
+
+Built and verified on 3.14. The live checks of the primary flavor (a real gateway with a
+stand-in for the backend and for Prisma AIRS) also pass on the versions below. This is what
+is different there:
+
+| Kong | What to know |
+|---|---|
+| 3.12 to 3.17 | Nothing. |
+| 3.9, 3.10, 3.11 | A masked reply ends the `response` phase. Plugins with a lower priority that also use this phase don't see that reply. With `ai-proxy` in front of a model that has a format of its own (Claude, Gemini), the client gets a masked reply in that format, not in OpenAI's. |
+| 3.8 | The same. And a client that speaks HTTP/2 is refused: this version of Kong can't show a plugin the reply to it. Leave `http2` out of `proxy_listen`, or upgrade. With `ai-proxy` on the route, a refused reply arrives without the text of the refusal, and the client waits for it until it gives up (3.8.0). |
+| 3.4, 3.7 | The same as 3.8. And Kong can't read a request there that is larger than nginx's buffer, 8 KB by default. Set `nginx_http_client_body_buffer_size` to `max_request_body_bytes`, or longer requests end with a 413. |
+
+**WebSocket.** Kong passes a WebSocket connection on without showing any plugin what goes
+through it. So a handshake is a scan gap and is refused (`on_scan_error`). On routes with the
+protocols `ws` and `wss` this plugin doesn't run at all.
 
 ---
 
@@ -327,14 +333,14 @@ the build breaks rather than your afternoon.
 
 ```bash
 # from custom-plugin-v3/
-luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-0.4.0-1.rockspec
+luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-3.0.0-1.rockspec
 
 # and the post-proxy companion, if you are deploying that flavor
-luarocks make plugin/prisma-airs-intercept-postproxy/prisma-airs-intercept-postproxy-0.3.0-1.rockspec
+luarocks make plugin/prisma-airs-intercept-postproxy/prisma-airs-intercept-postproxy-0.3.1-1.rockspec
 
 # an artifact you can checksum, ship and roll back to:
-luarocks pack prisma-airs-intercept 0.4.0-1
-sha256sum prisma-airs-intercept-0.4.0-1.all.rock
+luarocks pack prisma-airs-intercept 3.0.0-1
+sha256sum prisma-airs-intercept-3.0.0-1.all.rock
 ```
 
 `luarocks pack <name> <version>` packs the *installed* rock, so for a pure-Lua
@@ -367,7 +373,7 @@ FROM kong/kong-gateway:3.14
 USER root
 COPY . /tmp/src
 RUN cd /tmp/src \
- && luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-0.4.0-1.rockspec \
+ && luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-3.0.0-1.rockspec \
  && rm -rf /tmp/src
 USER kong
 ```
@@ -381,9 +387,9 @@ Run it with `KONG_PLUGINS=bundled,prisma-airs-intercept` and **no**
 mount the source, a broken rock install is masked by the mount and you will
 believe an install worked that did not.
 
-> **Use `kong/kong-gateway`, not `kong`.** The OSS image stops at 3.9.3. The
-> Enterprise image runs licence-free in free mode and is the only one that
-> reaches 3.14.
+> **Use `kong/kong-gateway`, not `kong`.** The OSS image stops at 3.9. The
+> Enterprise image runs licence-free in free mode and is the only one with the
+> newer versions.
 
 ### Why `lua-cjson` is not a declared dependency
 
@@ -612,9 +618,9 @@ in DB-less a bad config is an outage rather than a degraded route.
 >    Kong logs `unable to resolve reference {vault://env/...}` **once, at `notice`,
 >    at startup**. That single line is the only thing distinguishing this from an
 >    AIRS outage. Check it after every deploy.
-> 2. **Setting `profile_id` and `profile_name` together.** Both are accepted and
->    `profile_id` silently wins. A stale `profile_id` next to a correct
->    `profile_name` fail-closes everything with `AI Profile not found`. Set one.
+> 2. **A `profile_id` that doesn't exist (any more).** If it is set, it counts, and
+>    `profile_name`, which the schema requires, is not used. A stale `profile_id` next to
+>    a correct `profile_name` fail-closes everything with `AI Profile not found`.
 
 ### What behaves identically to a DB-backed deployment
 
@@ -763,6 +769,12 @@ AIRS today.
   `max_request_body_bytes`. Above Kong's default 8 KB, nginx spills the request
   body to a temp file; below the plugin's limit the read still succeeds, but
   matching them avoids the disk round-trip on ordinary RAG traffic.
+- **`scan_message_roles` in a configuration written by 0.4.0.** Kong stores the default
+  values of a plugin when it is configured. A database, or a file from `deck dump`, can
+  still hold `["user"]`, the old default. The new one is `["user", "developer",
+  "assistant", "tool"]`.
+- **`apply_dlp_masking` needs a profile that masks.** If every call with sensitive data
+  ends in a 403 with `"reason": "mask-unsafe"`, masking is off in the profile.
 - **`debug = true` now logs at `notice`**, so it works on a default Kong install
   with no `KONG_LOG_LEVEL` change. Prompt text is *not* included unless you also
   set `debug_log_payloads = true` — that is a separate switch because where those
@@ -775,29 +787,91 @@ AIRS today.
 
 ---
 
+## 4a. Choosing the profile by a claim
+
+`profile_claim` names a claim of the caller's token, and `profile_claim_map` or
+`profile_claim_allow` says which profile belongs to it. This plugin reads the token, it
+doesn't check its signature. So:
+
+- **Put an auth plugin that checks the token on the same route,** Kong's `jwt` or
+  `openid-connect`. Anybody can write a token. So without an auth plugin, or if it lets the
+  call go on as its `anonymous` consumer, no claim chooses a profile:
+  `fallback_profile_name` counts.
+- **With `jwt`,** the token that it has checked counts, wherever it came from.
+- **An auth plugin that looks at something else is not enough.** With `key-auth` alone, for
+  example, the caller is known, but nobody has checked the token.
+- **With `openid-connect`,** the plugin reads `Authorization: Bearer ...`. Allow only this
+  way there (`auth_methods: [bearer]`, `bearer_token_param_type: [header]`), so that the
+  token that was checked is the one that is read.
+- A token without the claim, or with a value that isn't listed, gets
+  `fallback_profile_name`. Make that your strictest profile.
+
+`user_claim` and `session_id_claim` are read from the same token. They only label the scans
+in the log, so they also count on a route without an auth plugin.
+
+**`X-AIRS-Profile-Used`.** The backend gets the name (or the id) of the profile in this
+header, also an MCP server of somebody else. A value that a caller sends is removed. A caller
+can still make Kong drop the header (`Connection: X-AIRS-Profile-Used`), so it is a hint, no
+proof: for an audit, use `airs` in the log.
+
+---
+
 ## 4b. Failure modes: two switches, two different questions
 
 They are separate on purpose, and a route can want opposite answers to each.
 
 | | `on_scan_error` | `on_api_error` |
 |---|---|---|
-| Governs | content the plugin **could not inspect** — unreadable body, over-cap body, unrecognised stream, missing request context | the **scanner being unavailable** — transport failure, non-200, empty or undecodable AIRS response |
+| Governs | content nobody **could inspect** — unreadable body, over-cap body, broken stream, a WebSocket connection, a redirect of an MCP server, missing request context, and a text that AIRS refuses (HTTP 400, 413, 422) | the **scanner being unavailable** — transport failure, any other non-200, empty or undecodable AIRS response, or an `allow` of which a detection timed out or failed |
 | Default | `block` | `block` |
 | `allow` means | forward content nobody inspected | forward content AIRS never saw |
-| Client sees on block | 403 | 503 |
+| Client sees on block | 403 (400 or 413 for a request that can't be read; 503 if AIRS has refused the text) | 503 |
 
 Both default closed. `on_api_error = "allow"` is the audit's internal-productivity
 case — availability over enforcement — and it is deliberately loud: every
-pass-through logs at `warn` and lands on the structured record as a countable
+pass-through logs at `err` and lands on the structured record as a countable
 `gaps` entry, so a route that fails open constantly is visible in aggregate
 rather than only in prose.
 
-Neither switch can loosen a verdict AIRS actually returned. A `block` is a block.
+Neither switch can loosen a verdict AIRS actually returned. A `block` is a block. The only
+thing that can take its place is a mask, with `apply_dlp_masking`, and only if sensitive
+data is all that was found.
+
+HTTP 400 stands under `on_scan_error` because a caller could cause it on purpose. A profile
+that doesn't exist has the same status. So `on_api_error = "allow"` doesn't open a route
+whose profile was renamed.
+
+HTTP 429 stands under `on_api_error`: the tenant is at its limit. One caller with many long
+texts can bring that about, so before you set `on_api_error = "allow"`, limit how much a
+caller may send (§4c).
 
 ---
 
 ## 4c. Latency and spend
 
+- **Every call carries the whole conversation,** and all of it is scanned. Up to
+  `sse_max_scan_chars` characters (20,000) go into one scan. A longer text makes several,
+  `scan_concurrency` (8) at the same time, so up to about 160,000 characters a call waits
+  for one round of scans. More than 400 scans for one text are a scan gap.
+  - `verdict_cache_ttl_s` saves most of them in long conversations: each piece has an entry
+    of its own, so the next call of the same conversation only sends what is new.
+  - `scan_history = false` scans only what came after the last answer of the model.
+    Whoever can write the history can then hide a text in it.
+- **The limits of your tenant.** Prisma AIRS limits the scans per second and the tokens per
+  minute of a tenant, and it can slow down short bursts, too
+  ([rate limiting](https://docs.paloaltonetworks.com/ai-runtime-security/new-features/by-date/prisma-airs/april-2026)).
+  Above them it answers HTTP 429. The piece is tried again every second. If nothing has got
+  through for `rate_limit_wait_s` seconds (30), the call follows `on_api_error`. A text that
+  isn't scanned completely after two minutes is refused. Limit the calls per caller, for
+  example with `ai-rate-limiting-advanced`: many very long requests can use up the limits of
+  the whole tenant.
+- **What the worker does itself.** Reading a long body takes time in Kong's own process:
+  about 10 ms for 100 KB, 60 ms for 1 MB, 0.5 s for 8 MB or for a picture of 5 MB as Base64.
+  The other requests of the worker get their turn in between; next to bodies of 7 MB, they
+  waited up to half a second in our tests. A body may have
+  one value for every eight bytes of `max_request_body_bytes` or `max_response_body_bytes`
+  (about a million by default; lists of short numbers, `true`, `null` and the like don't
+  count). A body with more than that counts as unreadable.
 - **`scan_responses = false`** drops the response leg entirely — one AIRS call
   per request instead of two on a plain LLM route, where prompt enforcement is
   unaffected. Read §1d first: this does **not** restore streaming.
@@ -824,9 +898,8 @@ Neither switch can loosen a verdict AIRS actually returned. A `block` is a block
     case. A cached error would turn a momentary AIRS outage into a sticky one.
   - **the TTL is the worst-case staleness of your policy** — tighten a profile in
     SCM and entries written before the change still serve until they age out.
-  - **it is disabled on masking routes**, because `apply_dlp_masking` rewrites
-    the body from the AIRS response and a cached response would apply one
-    request's redaction to another's content.
+  - **it works on masking routes, too.** What becomes a mask is a block, and a block is
+    never cached. So one request's redaction can't be applied to another's content.
   - **no digest, no cache.** If `resty.sha256` is unavailable the cache turns
     itself off rather than falling back to a weaker hash, because a constructible
     collision would let a crafted body inherit a benign body's `allow`.
@@ -848,37 +921,33 @@ Neither switch can loosen a verdict AIRS actually returned. A `block` is a block
   `ping` in slot one carry an unscanned `tools/call` in slot two — so its length
   is the number of AIRS calls one caller can ask for. Over the bound is a scan
   gap, not free passage.
-- **`mcp_control_methods_extra`** adds vendor control methods to the bypass
-  list. It can only ADD: any method this plugin already classifies is refused at
-  config time and again in the handler, because a list that could remove
-  `tools/list` from the catalogue scan, or `sampling/createMessage` from the
-  prompt scan, is not an allowlist extension but a way to turn the guardrail off
-  a piece at a time.
+- **`mcp_control_methods_extra`** names methods of your own MCP servers that are
+  not scanned, in neither direction. A message without a text costs no scan
+  anyway, so most routes need nothing here. The methods of MCP itself are refused
+  at config time and again in the handler: a list that could take the scan away
+  from `tools/list` or `sampling/createMessage` would be a way to turn the
+  guardrail off a piece at a time.
 
 ---
 
-## 4d. One behaviour change that can newly refuse a response
+## 4d. What can be refused after an upgrade
 
-Until this round, a response body the plugin could not recognise was handled by
-building a payload with **no response text in it**, sending that, getting an
-`allow` on the prompt alone, and recording a clean RESPONSE verdict for a model
-answer nobody had read. That is a forged pass, and it was live for every
-provider outside OpenAI and Bedrock.
+[Upgrading from 0.4.0](../README.md#upgrading-from-040) has the whole list. Five things can
+turn a call that went through into a refusal:
 
-It is now a scan gap: logged at `err`, on the structured record, and subject to
-`on_scan_error` — so **fail-closed by default**. Two things follow:
+* **More is scanned.** Older messages, tool results, tool definitions, reasoning, error
+  messages. A profile can find something there that nobody has looked at before.
+* **What can't be read completely is a scan gap:** a reply packed with something else than
+  gzip, a stream that breaks off, a reply that isn't UTF-8.
+* **An MCP server that redirects.** The client would follow the redirect and talk to the
+  server past the gateway.
+* **A WebSocket connection,** for example to a realtime API. No plugin can read what goes
+  through it. Put such an API on a route of its own.
+* **Texts as token numbers.** LangChain's `OpenAIEmbeddings` sends them by default; with
+  `check_embedding_ctx_length=False` it sends the text.
 
-* Gemini, Anthropic and Cohere response shapes are now read properly, so those
-  routes get a real response verdict rather than a forged one.
-* A route whose upstream returns a shape none of the extractors know — a
-  self-hosted runtime, a bespoke gateway in front of the model — will start
-  answering `403 Response blocked by security policy` where it previously
-  returned 200. That is the honest answer, but it is a change: if you hit it,
-  either the shape needs adding to `build_prompt_payload`, or set
-  `on_scan_error = "allow"` on that route as a deliberate, recorded decision.
-
-Check `airs.gaps` in your logs before and after a rollout; that is what this is
-visible as.
+Start with `enforcement_mode = "monitor"` and look at `airs.scans` and `airs.gaps` in your
+logs before and after the upgrade.
 
 ---
 
@@ -910,12 +979,23 @@ One `airs` object per request, via `kong.log.set_serialize_value`:
   "scans": [
     { "leg": "prompt", "action": "block", "enforced": false,
       "outcome": "verdict", "scan_id": "...", "report_id": "...",
-      "category": "malicious", "detectors": ["prompt_injection"],
+      "category": "malicious", "detectors": ["injection"],
       "latency_ms": 84 }
   ]
 }
 ```
 
 `leg` is one of `prompt`, `response`, `tool_request`, `tool_response`.
-`outcome` is `verdict` (AIRS answered), `fail_closed` (it did not) or
-`unscannable` (the content exceeded the scan cap).
+`outcome` is `verdict` (AIRS answered), `masked` (AIRS said block, and the masked text went
+on instead), `fail_closed` (AIRS did not answer), `failed_open` (it did not, and a setting
+let the call pass) or `unscannable` (the content exceeded the scan cap). For a long text,
+`scans` says how many scans were sent; `scan_id`, `report_id` and `category` are those of the
+scan that decided.
+
+`gaps` lists what could not be scanned, and why. One of them is written after the call: *the
+reply was never shown to this plugin*. Then another plugin on the route has answered in place
+of the backend (`aws-lambda`, `request-termination`, `proxy-cache`), or the reply went by
+without being buffered. It can't be scanned any more at that point, so set an alert on it.
+
+`unread_files` lists the types of the documents that went on unread, for example
+`application/pdf`.

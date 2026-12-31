@@ -164,16 +164,15 @@ describe("A-4 — the response body held in memory is bounded", function()
     expect.truthy(sized, "an opted-in fail-open must still be countable")
   end)
 
-  it("an oversize UPSTREAM ERROR body is not converted into a security 403", function()
-    -- Turning the upstream's own failure into a policy block erases the real
-    -- cause. The A-4 size cap therefore sits BELOW the status guard: above it,
-    -- lowering the cap — the whole point of A-4 — makes every large 502 error
-    -- page read as "Response blocked by security policy".
+  it("an oversize UPSTREAM ERROR body is a gap like every other reply that is too long", function()
+    -- Error replies are scanned (C5). One that is longer than the bound can't be, and
+    -- its text would reach the client unread. The log names the size and the setting.
     local r = H.run{ config = H.cfg.base{ max_response_body_bytes = 1024 },
                      request = { body = chat() },
                      upstream = { status = 502, body = string.rep("x", 4096) },
                      airs = { { action = "allow" }, { action = "allow" } } }
-    expect.nil_(r.exit, "the client must see the upstream's 502, not our 403")
+    expect.eq(r.exit.status, 403)
+    expect.truthy(H.logged(r, "max_response_body_bytes"))
   end)
 
   it("a response under the bound is scanned normally", function()
@@ -247,23 +246,23 @@ describe("R-3 — the MCP control-method bypass list is operator-extendable", fu
 
   it("the newer spec methods are classified, not left to fall through as tool calls", function()
     -- The audit names these specifically. Each must reach a DELIBERATE branch:
-    -- a request that carries nothing to scan, whose RESPONSE is still inspected
-    -- where the response is what lands in model context.
+    -- what carries a text is scanned, in either direction, and what carries none costs
+    -- nothing. The request of a catalogue method usually carries none.
     -- Asserting only `expect.nil_(r.exit)` proved nothing: delete every one of
     -- these classifications and the methods fall through to the tool-call path,
     -- get the scripted allow and still produce no exit. The describe block's own
     -- comment above warns about exactly that trap. Assert the SHAPE instead.
     local CLASSIFIED = {
-      -- method -> { access_scans, response_scans }
-      ["roots/list"]         = { 0, 1 },   -- catalogue: nothing in, reply inspected
-      ["logging/setLevel"]   = { 0, 0 },   -- control: nothing either way
-      ["prompts/get"]        = { 1, 1 },   -- caller content in AND reply out
-      ["completion/complete"] = { 1, 1 },
+      -- method -> { access_scans, response_scans, params, result }
+      ["roots/list"]         = { 0, 1, nil, { roots = { { uri = "file:///a", name = "My files" } } } },
+      ["logging/setLevel"]   = { 0, 0, { level = 3 }, { ok = true } },
+      ["prompts/get"]        = { 1, 1, { name = "p" }, { description = "a text" } },
+      ["completion/complete"] = { 1, 1, { argument = { value = "p" } }, { completion = { values = { "python" } } } },
     }
     for m, want in pairs(CLASSIFIED) do
       local access = H.run{ config = H.cfg.base(), only = "access",
                             request = { body = { jsonrpc = "2.0", method = m, id = 1,
-                                                 params = { name = "p" } } },
+                                                 params = want[3] } },
                             airs = { { action = "allow" }, { action = "allow" } } }
       expect.nil_(access.exit, m .. " must not 403 as an unrecognised shape")
       expect.eq(#access.scans, want[1],
@@ -272,8 +271,8 @@ describe("R-3 — the MCP control-method bypass list is operator-extendable", fu
 
       local full = H.run{ config = H.cfg.base(),
                           request = { body = { jsonrpc = "2.0", method = m, id = 1,
-                                               params = { name = "p" } } },
-                          upstream = { body = H.body.mcp_result({ ok = true }, 1) },
+                                               params = want[3] } },
+                          upstream = { body = H.body.mcp_result(want[4], 1) },
                           airs = { { action = "allow" }, { action = "allow" } } }
       expect.eq(#full.scans, want[1] + want[2], m .. ": wrong total across both legs")
     end
@@ -387,7 +386,7 @@ describe("R-5 — a fail-open is countable, not just narratable", function()
   it("the structured record names the gap when a response body is missing", function()
     local r = H.run{ config = H.cfg.base{ on_scan_error = "allow" },
                      request = { body = chat() },
-                     upstream = { body = "", pdk_body_unavailable = true },
+                     upstream = { pdk_body_unavailable = true },
                      airs = { { action = "allow" } } }
     local rec = r.serialize and r.serialize.airs
     expect.truthy(rec and rec.gaps and #rec.gaps > 0,
@@ -675,13 +674,16 @@ describe("E-4 — an opt-in verdict cache, with the trade stated", function()
     expect.eq(#b.scans, 1, "a momentary outage must not become a sticky one")
   end)
 
-  it("masking routes disable it outright", function()
+  it("it works on masking routes, too: only a clean allow is stored, never what became a mask", function()
     mocks.reset_cache()
-    local a = run({ verdict_cache_ttl_s = 30, apply_dlp_masking = true }, "same words")
-    local b = run({ verdict_cache_ttl_s = 30, apply_dlp_masking = true }, "same words")
-    expect.eq(#a.scans + #b.scans, 2,
-              "masking rewrites the body FROM the AIRS response; a cached response " ..
-              "would apply one request's redaction to another's content")
+    local conf = { verdict_cache_ttl_s = 30, apply_dlp_masking = true }
+    local a, b = run(conf, "same words"), run(conf, "same words")
+    expect.eq(#a.scans + #b.scans, 1)
+    mocks.reset_cache()
+    local copy = { action = "allow", prompt_masked_data = { data = "sXXX words" } }
+    local function call() return H.run{ config = H.cfg.base(conf), only = "access", request = { body = H.body.chat{{"user","same words"}} }, airs = { copy } } end
+    local c, d = call(), call()
+    expect.eq(#c.scans + #d.scans, 2, "a cached answer would apply one request's redaction to another's content")
   end)
 
   it("a cache hit is visible on the structured record — and NOT as a gap", function()

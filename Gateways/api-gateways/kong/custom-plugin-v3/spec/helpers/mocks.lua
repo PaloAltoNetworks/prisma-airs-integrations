@@ -87,6 +87,7 @@ function client:request_uri(url, opts)
     }
 
     local s = scripted[idx]
+    if type(s) == "function" then s = s(decoded, opts.body) end     -- an answer that depends on the text
     if s == nil then
       -- Unscripted call: default allow, but record it so a test can notice.
       state.unscripted = state.unscripted + 1
@@ -113,12 +114,16 @@ local http_module = {
 -- ngx
 -- ---------------------------------------------------------------------------
 local function b64(s)
-  local c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  return ((s:gsub('...', function(x)
-    local r, b = '', x:byte(1) * 65536 + x:byte(2) * 256 + x:byte(3)
-    for _ = 1, 4 do r = r .. c:sub((math.floor(b / 262144) % 64) + 1, (math.floor(b / 262144) % 64) + 1); b = b * 64 % 16777216 end
-    return r
-  end)) .. ({ '', '==', '=' })[#s % 3 + 1])
+  local c, out = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", {}
+  for i = 1, #s, 3 do
+    local x, y, z = s:byte(i, i + 2)
+    local n = x * 65536 + (y or 0) * 256 + (z or 0)
+    for k = 1, 4 do
+      local six = math.floor(n / 64 ^ (4 - k)) % 64 + 1
+      out[#out + 1] = (k == 3 and not y or k == 4 and not z) and "=" or c:sub(six, six)
+    end
+  end
+  return table.concat(out)
 end
 
 local function unb64(data)
@@ -140,10 +145,13 @@ end
 local function make_ngx(state)
   return {
     ctx = state.ngx_ctx,
-    var = { request_id = state.request_id },
+    var = state.ngx_var,
+    header = setmetatable({}, { __index = function(_, name) return state.reply_headers[string.lower(name)] end }),
     -- A clock the test controls. The circuit breaker's cooldown is a wall-clock
     -- window; os.clock() is CPU time and cannot be advanced deliberately.
     now = function() return state.clock end,
+    -- Waiting for the limits of a tenant takes no time here, only the clock moves on.
+    sleep = function(s) state.clock = state.clock + s; state.slept = (state.slept or 0) + s end,
     encode_base64 = b64,
     decode_base64 = function(s) local ok, r = pcall(unb64, s); return ok and r or nil end,
     null = nil,
@@ -167,7 +175,7 @@ local function make_kong(state, opts)
     end
   end
 
-  local k = {}
+  local k = { version = opts.kong_version or "3.14.0", version_num = opts.kong_version_num or 3014000 }
   -- kong.ctx.plugin is per-request AND per-plugin-instance; kong.ctx.shared is
   -- visible to every plugin on the request. Keeping them distinct is the whole
   -- point of G6, so the mock must not conflate them.
@@ -197,10 +205,33 @@ local function make_kong(state, opts)
       end
       return req.body
     end,
-    get_raw_body = function() return req.raw_body end,
-    get_header = function(name) return (req.headers or {})[string.lower(name)] end,
-    get_headers = function() return req.headers or {} end,
+    -- Real signature: get_raw_body([max_allowed_file_size]). The primary plugin reads
+    -- the body as it was sent. A spec gives raw_body, or a table that is written here.
+    get_raw_body = function(max_allowed_file_size)
+      if req.body_error and req.raw_body == nil then
+        if req.body == nil and not string.find(req.body_error, "buffer", 1, true) then return "" end
+        return nil, req.body_error
+      end
+      local spill = req.body_spill_bytes
+      if spill then
+        state.body_read_limit = max_allowed_file_size
+        if not max_allowed_file_size or max_allowed_file_size < spill then
+          return nil, "request body did not fit into client body buffer, consider raising 'client_body_buffer_size'"
+        end
+      end
+      if req.raw_body ~= nil then return req.raw_body end
+      if req.body == nil then return "" end
+      return require("cjson").encode(req.body)
+    end,
+    -- Kong's functions return the first 100 headers. `behind` names one that comes later.
+    get_header = function(name) return name:lower() ~= req.behind and (req.headers or {})[string.lower(name)] or nil end,
+    get_headers = function()
+      local out = {}
+      for name, value in pairs(req.headers or {}) do if name ~= req.behind then out[name] = value end end
+      return out
+    end,
     get_method = function() return req.method or "POST" end,
+    get_http_version = function() return req.http_version or 1.1 end,
     get_path = function() return req.path or "/" end,
     get_id = function() return state.pdk_request_id end,
   }
@@ -210,18 +241,32 @@ local function make_kong(state, opts)
       error({ __kong_exit = EXIT, status = status, body = body, headers = headers }, 0)
     end,
     get_status = function() return up.status or 200 end,
-    get_header = function(name) return (up.headers or {})[string.lower(name)] end,
+    get_source = function() return state.source or "service" end,
+    get_header = function(name) return name:lower() ~= up.behind and (up.headers or {})[string.lower(name)] or nil end,
+    -- Before 3.12, Kong allows this call only in body_filter (up.old_kong).
     get_raw_body = function()
-      if up.pdk_body_unavailable then error("response body not available in this phase", 0) end
+      if up.pdk_body_unavailable or up.old_kong then error("response body not available in this phase", 0) end
       return up.body
     end,
     set_header = function(n, v) state.resp_headers[string.lower(n)] = v end,
-    set_raw_body = function(b) state.set_body = b end,
+    clear_header = function(n) state.resp_headers[string.lower(n)] = nil; state.cleared[string.lower(n)] = true end,
+    -- Kong before 3.12 refuses this call in the response phase (up.old_kong).
+    set_raw_body = function(b)
+      if up.old_kong then error("function cannot be called in response phase (only in: body_filter)", 0) end
+      state.set_body = b
+    end,
   }
 
   k.service = {
     request = {
-      enable_buffering = function() state.buffering = true end,
+      enable_buffering = function()
+        -- Kong 3.4 to 3.8, kong/pdk/service/request.lua
+        if (req.http_version or 1.1) >= 2 and k.version_num < 3009000 then
+          error("buffered proxying cannot currently be enabled with http/2, please use http/1.1 instead", 0)
+        end
+        state.buffering = true
+        state.ngx_ctx.buffered_proxying = true
+      end,
       set_header = function(n, v) state.upstream_headers[string.lower(n)] = v end,
       clear_header = function(n) state.upstream_headers[string.lower(n)] = nil end,
       set_raw_body = function(b) state.upstream_body = b end,
@@ -229,7 +274,13 @@ local function make_kong(state, opts)
     response = {
       get_status = function() return up.status or 200 end,
       get_header = function(name) return (up.headers or {})[string.lower(name)] end,
-      get_raw_body = function() return up.service_body ~= nil and up.service_body or up.body end,
+      -- "" for a reply without a body. Without buffered proxying there is none to read.
+      get_raw_body = function()
+        local b = up.service_body
+        if b == nil then b = up.body end
+        if b == nil and up.pdk_body_unavailable then error("service body is only available with buffered proxying", 0) end
+        return b
+      end,
     },
   }
 
@@ -247,6 +298,18 @@ local function make_kong(state, opts)
   -- Real signature: kong.cache:get(key, opts, cb, ...) -> value, err, hit_level.
   -- ttl comes from opts.ttl; a negative/zero ttl means "do not cache".
   k.cache = {
+    -- Real signature: kong.cache:probe(key) -> remaining ttl, err, value. It never fetches.
+    probe = function(_self, key)
+      local entry = cache_store[key]
+      if entry and not entry.negative and (entry.expires == nil or entry.expires > state.clock) then
+        cache_stats.hits = cache_stats.hits + 1
+        state.cache_hits = (state.cache_hits or 0) + 1
+        return (entry.expires or state.clock + 1) - state.clock, nil, entry.value
+      end
+      cache_stats.misses = cache_stats.misses + 1
+      state.cache_misses = (state.cache_misses or 0) + 1
+      return nil
+    end,
     get = function(_self, key, cache_opts, cb, ...)
       local entry = cache_store[key]
       local now = state.clock
@@ -293,7 +356,8 @@ function M.build(opts)
   local state = {
     scans = {}, logs = {}, timeouts = {}, keepalive = 0, unscripted = 0,
     shared = opts.shared or {}, ngx_ctx = opts.ngx_ctx or {}, plugin_ctx = {},
-    resp_headers = {},
+    reply_headers = (opts.upstream or {}).headers or {},
+    resp_headers = {}, cleared = {},
     -- Seeded from the CLIENT's headers, because that is what Kong forwards
     -- unless a plugin changes it. It used to start empty, so
     -- kong.service.request.clear_header() removed a key that was never there
@@ -312,6 +376,18 @@ function M.build(opts)
     scripted = opts.airs or {},
     airs_idx = 0,
   }
+  -- Kong sets this variable from the client's header. For an upgraded connection there is
+  -- no response phase. The harness does the same.
+  local upgrade = string.lower(tostring(state.upstream_headers["upgrade"] or "")) == "websocket"
+  state.ngx_var = { request_id = state.request_id, upstream_upgrade = upgrade and "websocket" or "",
+                    upstream_connection = upgrade and "keep-alive, Upgrade" or "keep-alive" }
+  -- nginx has one variable for each header of the client.
+  for name, value in pairs((opts.request or {}).headers or {}) do
+    state.ngx_var["http_" .. string.lower(name):gsub("-", "_")] = type(value) == "table" and table.concat(value, ", ") or value
+  end
+  if (opts.request or {}).fixed_variables then       -- a Kong that doesn't let a plugin change them
+    state.ngx_var = setmetatable({}, { __index = state.ngx_var, __newindex = function() error("variable not changeable", 0) end })
+  end
   current = state
   -- v1 reads Kong's internal ngx.ctx.buffered_body; v2 uses the PDK. Populate
   -- both from the same upstream body so a spec does not have to know which

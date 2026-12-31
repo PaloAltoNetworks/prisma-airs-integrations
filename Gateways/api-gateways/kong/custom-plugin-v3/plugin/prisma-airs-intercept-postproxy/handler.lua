@@ -8,7 +8,7 @@ local cjson = require("cjson")
 -- Admin API.
 local SecurePrismaAIRSHandler = {
   PRIORITY = 760,  -- Below ai-proxy (770) for AI Gateway response phase compatibility
-  VERSION = "0.3.0",
+  VERSION = "0.3.1",
 }
 
 -- A dedicated, protected function for logging errors safely.
@@ -215,36 +215,43 @@ local function extract_extra_prompt(request_body)
   return nil
 end
 
+-- The text of a message: its content as it is, or the texts of all of its parts.
+local function texts_of(content)
+  if type(content) == "string" then return content end
+  local texts = {}
+  for _, part in ipairs(type(content) == "table" and content or {}) do
+    local text = part
+    if type(part) == "table" then text = part.text end
+    if type(text) == "string" and text ~= "" then texts[#texts + 1] = text end
+  end
+  return table.concat(texts, "\n")
+end
+
 local function perform_scan(config, scan_type, request_body, response_body)
   -- 1. Extract the prompt and response from the chat completion format.
-  -- Scan the LAST user message (most recent prompt in conversation)
+  -- Scan the newest user turn: every user message since the last answer of the model.
   local prompt_to_scan = ""
   if request_body and request_body.messages and type(request_body.messages) == "table" then
+    local turn, answered = {}, false
     for _, message in ipairs(request_body.messages) do
       -- Elements are client-controlled, so each one is type-tested first: a
       -- scalar entry must not raise here.
-      if type(message) == "table" and message.role == "user" then
-        local content = message.content
-        if type(content) == "string" then
-          prompt_to_scan = content
-        elseif type(content) == "table" then
-          -- Multimodal / Bedrock Converse: an array of parts. Prefer the text of
-          -- the first part that has one, else serialize so SOMETHING is scanned.
-          local text
-          for _, part in ipairs(content) do
-            if type(part) == "string" then text = part break end
-            if type(part) == "table" and type(part.text) == "string" then text = part.text break end
-          end
-          if text then
-            prompt_to_scan = text
-          else
-            local ok, serialized = pcall(cjson.encode, content)
-            prompt_to_scan = ok and serialized or ""
-          end
+      local role = type(message) == "table" and message.role
+      if role == "assistant" then
+        answered = true
+      elseif role == "user" then
+        if answered then turn, answered = {}, false end
+        -- Multimodal / Bedrock Converse: an array of parts. The texts of all of
+        -- them, else serialize so SOMETHING is scanned.
+        local text = texts_of(message.content)
+        if text == "" and type(message.content) == "table" then
+          local ok, serialized = pcall(cjson.encode, message.content)
+          text = ok and serialized or ""
         end
-        -- Continue iterating to get the last user message
+        if text ~= "" then turn[#turn + 1] = text end
       end
     end
+    prompt_to_scan = table.concat(turn, "\n")
   end
   -- Fall back to the provider shapes the `messages` walk does not cover.
   if prompt_to_scan == "" then
@@ -275,23 +282,20 @@ local function perform_scan(config, scan_type, request_body, response_body)
       -- phase, after the model has already been billed.
       local first = type(decoded.choices) == "table" and decoded.choices[1] or nil
       if type(first) == "table" and type(first.message) == "table" then
-        local c = first.message.content
-        response_to_scan = type(c) == "string" and c or ""
+        -- With `n`, there are several answers. One that only calls a tool has no text.
+        local texts = {}
+        for _, choice in ipairs(decoded.choices) do
+          local message = type(choice) == "table" and choice.message
+          local text = type(message) == "table" and texts_of(message.content) or ""
+          if text ~= "" then texts[#texts + 1] = text end
+        end
+        response_to_scan = table.concat(texts, "\n")
       elseif type(decoded.output) == "table" and type(decoded.output.message) == "table" then
         -- Bedrock Converse
-        local c = decoded.output.message.content
-        if type(c) == "string" then
-          response_to_scan = c
-        elseif type(c) == "table" then
-          for _, part in ipairs(c) do
-            if type(part) == "table" and type(part.text) == "string" then response_to_scan = part.text break end
-          end
-        end
+        response_to_scan = texts_of(decoded.output.message.content)
       elseif type(decoded.content) == "table" then
         -- Anthropic messages
-        for _, part in ipairs(decoded.content) do
-          if type(part) == "table" and type(part.text) == "string" then response_to_scan = part.text break end
-        end
+        response_to_scan = texts_of(decoded.content)
       -- The response leg reads the same shapes as the request leg. Without
       -- these branches it reports "could not be inspected" for a body it simply
       -- does not know how to read, which here is a hard 403.
@@ -481,6 +485,26 @@ function SecurePrismaAIRSHandler:access(config)
     local ok, m = pcall(kong.request.get_method)
     if ok and type(m) == "string" then method = m end
   end
+
+  -- No plugin can read what goes through a WebSocket connection. A handshake is always
+  -- a GET: in every other call the Upgrade header means nothing, and is taken out.
+  local function upgrades()
+    local ok, kong_does = pcall(function() return ngx.var.upstream_upgrade end)
+    return ok and kong_does ~= nil and kong_does ~= ""
+  end
+  if method ~= "GET" and upgrades() then
+    pcall(function() ngx.var.upstream_upgrade, ngx.var.upstream_connection = "", "keep-alive" end)
+  end
+  if upgrades() and scan_gap(config, "a WebSocket connection: no plugin can read what goes through it") then
+    return kong.response.exit(403, { message = "Request blocked by security policy." })
+  end
+
+  -- A packed reply can't be read, so the backend is asked for a plain one. This plugin
+  -- runs behind ai-proxy, which asks for gzip on some versions of Kong.
+  if config.scan_responses ~= false then
+    pcall(kong.service.request.set_header, "Accept-Encoding", "identity")
+  end
+
   if method ~= "POST" and method ~= "PUT" and method ~= "PATCH" then
     log_debug(config, method .. " carries no scannable body; passing through.")
     -- "We chose not to scan this" is not "we lost the context of something we
@@ -571,6 +595,12 @@ function SecurePrismaAIRSHandler:access(config)
   kong.ctx.shared.request_body = request_body
 end
 
+-- A refusal isn't packed, whatever the reply was.
+local function refuse_reply(status, body)
+  pcall(kong.response.clear_header, "Content-Encoding")
+  return kong.response.exit(status, body)
+end
+
 -- RESPONSE PHASE
 function SecurePrismaAIRSHandler:response(config)
   log_debug(config, "Response phase triggered.")
@@ -604,7 +634,7 @@ function SecurePrismaAIRSHandler:response(config)
       return
     end
     if scan_gap(config, "original request context missing in response phase") then
-      return kong.response.exit(403, { message = "Response blocked by security policy." })
+      return refuse_reply(403, { message = "Response blocked by security policy." })
     end
     return
   end
@@ -631,7 +661,7 @@ function SecurePrismaAIRSHandler:response(config)
     if scan_gap(config, "response body exceeds the scannable size (" ..
                         #response_body_str .. " > " .. cap ..
                         " bytes). Raise config.max_response_body_bytes.") then
-      return kong.response.exit(403, { message = "Response blocked by security policy." })
+      return refuse_reply(403, { message = "Response blocked by security policy." })
     end
     return
   end
@@ -648,7 +678,7 @@ function SecurePrismaAIRSHandler:response(config)
         return
       end
       record_scan("response", verdict, airs_response, reason)
-      return kong.response.exit(503, {
+      return refuse_reply(503, {
         message = "Security scan unavailable.",
         reason = "The security scanner could not be reached.",
       })
@@ -658,7 +688,7 @@ function SecurePrismaAIRSHandler:response(config)
     -- the on_scan_error decision rather than an unconditional 403.
     if verdict == "unscannable" then
       if scan_gap(config, reason) then
-        return kong.response.exit(403, { message = "Response blocked by security policy." })
+        return refuse_reply(403, { message = "Response blocked by security policy." })
       end
       return
     end
@@ -672,7 +702,7 @@ function SecurePrismaAIRSHandler:response(config)
       response_body.category = airs_response.category
       response_body.scan_id = airs_response.scan_id
     end
-    return kong.response.exit(403, response_body)
+    return refuse_reply(403, response_body)
   else
     record_scan("response", verdict, airs_response)
     log_debug(config, "Response scan in response phase was allowed.")

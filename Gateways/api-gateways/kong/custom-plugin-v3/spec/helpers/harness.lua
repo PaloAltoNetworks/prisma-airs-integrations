@@ -74,7 +74,13 @@ function M.run(opts)
     local ok, err = pcall(fn, handler, opts.config or {})
     if ok then return true end
     if mocks.is_exit(err) then
-      result.exit = { status = err.status, body = err.body, headers = err.headers }
+      -- A JSON-RPC refusal is written by hand, because of its id. text is what the client gets.
+      local body, text = err.body, err.body
+      if type(body) == "string" and body:find("^[{%[]") then
+        local ok_json, decoded = pcall(require("cjson").decode, body)
+        if ok_json then body = decoded end
+      end
+      result.exit = { status = err.status, body = body, text = text, headers = err.headers }
       result.phase = phase
       return false
     end
@@ -87,7 +93,18 @@ function M.run(opts)
   -- kong.ctx.shared is what actually carries state between them.
   local ran_access = true
   if opts.only ~= "response" then ran_access = call("access") end
-  if ran_access and opts.only ~= "access" then call("response") end
+  -- With a connection upgrade no plugin sees the reply, see mocks.lua. Kong before 3.9
+  -- turns its buffering off for a client that speaks HTTP/2, too (kong/init.lua).
+  result.upgraded = state.ngx_var.upstream_upgrade ~= ""
+    or (kong_mock.request.get_http_version() >= 2 and kong_mock.version_num < 3009000)
+  if ran_access and opts.only ~= "access" and not (result.upgraded and opts.only ~= "response")
+     and not opts.answered_by then call("response") end
+  -- Kong runs the log phase for every request. opts.answered_by: another plugin has given the
+  -- reply ("exit"), or it went by without buffering ("service"), so there was no response phase.
+  if not opts.only and not result.error then
+    state.source = not ran_access and "exit" or opts.answered_by or "service"
+    call("log")
+  end
 
   _G.kong, _G.ngx = saved_kong, saved_ngx
   package.loaded["resty.http"] = saved_http
@@ -230,6 +247,13 @@ function M.meta(which)
   package.loaded["resty.http"] = saved
   assert(ok, handler)
   return { PRIORITY = handler.PRIORITY, VERSION = handler.VERSION }
+end
+
+-- true if the plugin has refused the call: with an HTTP status, or in MCP's own way, with HTTP 200 and an error.
+function M.refused(res)
+  local e = res.exit
+  local first = e and type(e.body) == "table" and (e.body[1] or e.body) or {}
+  return e ~= nil and (e.status >= 400 or (e.status == 200 and type(first.error) == "table"))
 end
 
 -- Convenience accessors used constantly in the specs -------------------------

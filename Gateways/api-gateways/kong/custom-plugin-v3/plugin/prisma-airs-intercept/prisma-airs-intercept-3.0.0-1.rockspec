@@ -6,15 +6,15 @@
 -- Run from custom-plugin-v3/: the build.modules paths below start at `plugin/`,
 -- so a `cd` into this directory makes luarocks look for them twice over.
 --
---   luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-0.4.0-1.rockspec
---   luarocks pack prisma-airs-intercept 0.4.0-1        -> a .all.rock you can checksum and ship
+--   luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-3.0.0-1.rockspec
+--   luarocks pack prisma-airs-intercept 3.0.0-1        -> a .all.rock you can checksum and ship
 
 package = "prisma-airs-intercept"
-version = "0.4.0-1"
+version = "3.0.0-1"
 
 source = {
   url = "git+https://github.com/PaloAltoNetworks/prisma-airs-integrations.git",
-  tag = "prisma-airs-intercept-v0.4.0",
+  tag = "prisma-airs-intercept-v3.0.0",
 }
 
 description = {

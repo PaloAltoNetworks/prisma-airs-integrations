@@ -56,7 +56,7 @@ describe("R-2 — a JSON-RPC batch cannot hide a tool call behind its first memb
     local r = H.run{ config = H.cfg.base(), request = { body = EVASION },
                      airs = { { action = "block", category = "malicious" } } }
     expect.truthy(r.exit, "a blocked member must stop the request")
-    expect.eq(r.exit.status, 403)
+    expect.truthy(H.refused(r))
   end)
 
   it("a batch of pure control messages is still free", function()
@@ -149,11 +149,11 @@ describe("R-3 — the operator control list can only ADD", function()
   end)
 
   it("an unclassified vendor method IS still bypassable — the list must remain useful", function()
-    local base = H.run{ config = H.cfg.base(), request = { body = mcp("vendor/heartbeat", { a = 1 }, 1) },
+    local base = H.run{ config = H.cfg.base(), request = { body = mcp("vendor/heartbeat", { node = "west one" }, 1) },
                         airs = { { action = "allow" }, { action = "allow" } } }
     expect.truthy(#base.scans > 0, "baseline: an unknown method is scanned")
     local r = H.run{ config = H.cfg.base{ mcp_control_methods_extra = { "vendor/heartbeat" } },
-                     request = { body = mcp("vendor/heartbeat", { a = 1 }, 1) },
+                     request = { body = mcp("vendor/heartbeat", { node = "west one" }, 1) },
                      airs = { { action = "allow" }, { action = "allow" } } }
     expect.eq(#r.scans, 0, "declaring a genuinely contentless vendor method must still work")
   end)
@@ -190,7 +190,18 @@ describe("R-4 — the SSE parser, exercised directly", function()
   -- used a fixture of two SEPARATE single-line events, so `table.concat(
   -- data_lines, "\n")` — the exact code the audit finding names — had no
   -- coverage at all. The parser is exported; use it.
-  local parse = H.pure("v2")._sse.parse_sse
+  local R = H.pure("v2")._read
+  -- the data of each event, joined as the reader does it; [DONE] and empty events carry nothing
+  local function parse(raw)
+    local out = {}
+    for _, e in ipairs(R.read_events(raw)) do
+      local parts = {}
+      for k = 1, #e.data, 2 do parts[#parts + 1] = raw:sub(e.data[k], e.data[k + 1]) end
+      local s = table.concat(parts, "\n")
+      if s ~= "" and s ~= "[DONE]" then out[#out + 1] = s end
+    end
+    return out
+  end
 
   it("a payload split across several data: lines is joined, not truncated", function()
     local frames = parse("data: {\"a\":1,\n" ..
@@ -549,27 +560,31 @@ describe("the fixes above, adversarially", function()
   end)
 
   it("a GET is not turned into a policy block by its own response", function()
-    -- access() returns early for a bodyless method and never sets the request
-    -- context, so response() reached "original request context missing", called
-    -- scan_gap and — fail-closed by default — answered 403 to a GET. MCP
-    -- streamable-HTTP opens its server->client channel with GET /mcp, so every
-    -- frame-carrying response on it became a security block.
+    -- access() returns early for a bodyless method, so there is no request the
+    -- response could be paired with. That is no gap: the primary plugin reads the
+    -- reply on its own, the companion lets it pass.
     for _, which in ipairs({ "v2", "v1" }) do
       local r = H.run{ plugin = which, config = H.cfg.base(),
                        request = { method = "GET", body = nil, body_error = "no body" },
                        upstream = { body = '{"models":["a","b"]}' },
                        airs = { { action = "allow" } } }
       expect.nil_(r.exit, which .. ": a GET has nothing to scan, which is not a gap")
-      expect.eq(#r.scans, 0, which .. ": and nothing to send to AIRS either")
+      expect.eq(#r.scans, which == "v2" and 1 or 0, which .. ": a reply to GET can carry the text of a model or of a server")
     end
   end)
 
-  it("a response shape we cannot read is a gap, not a clean verdict", function()
-    -- The forged pass: the prompt extracts, so a payload was built with
-    -- `response = nil`, AIRS judged the prompt alone, said allow, and
-    -- record_scan wrote a clean RESPONSE verdict for a model answer nobody had
-    -- read. Alive for every provider outside OpenAI and Bedrock.
-    local unreadable = '{"someProvider":{"answer":"the model said something"}}'
+  it("a provider nobody has heard of is read all the same", function()
+    local r = H.run{ config = H.cfg.base(), request = { body = H.body.chat{{"user","hi"}} },
+                     upstream = { body = '{"someProvider":{"answer":"the model said something"}}' },
+                     airs = { { action = "allow" }, { action = "allow" } } }
+    expect.contains(H.contents(r, 2).response, "the model said something")
+  end)
+
+  it("a response we cannot read is a gap, not a clean verdict", function()
+    -- The forged pass of an early version: a payload without a `response`, AIRS judged
+    -- the prompt alone, said allow, and the record had a clean RESPONSE verdict for a
+    -- model answer nobody had read.
+    local unreadable = '{"someProvider":{"answer":"the model said'
     local closed = H.run{ config = H.cfg.base(), request = { body = H.body.chat{{"user","hi"}} },
                           upstream = { body = unreadable },
                           airs = { { action = "allow" }, { action = "allow" } } }

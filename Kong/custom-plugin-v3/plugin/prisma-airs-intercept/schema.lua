@@ -161,7 +161,7 @@ local schema = {
           { scan_retries = { type = "number", required = false, default = 0, between = { 0, 3 } }, },
           -- Consecutive scan failures before this worker stops calling AIRS.
           -- 0 disables. Opening the breaker does NOT allow traffic -- what
-          -- happens next is still on_scan_error.
+          -- happens next is still on_api_error.
           { breaker_failures  = { type = "number", required = false, default = 0, between = { 0, 100 } }, },
           { breaker_cooldown_s = { type = "number", required = false, default = 30, between = { 1, 3600 } }, },
 
@@ -171,8 +171,11 @@ local schema = {
           -- decision, so it gets its own switch rather than riding on `debug`.
           { debug_log_payloads = { type = "boolean", required = false, default = false }, },
 
-          -- Buffered SSE (text/event-stream) response scanning
+          -- Buffered SSE (text/event-stream) response scanning. false: a stream of a model
+          -- counts as something that can't be scanned (on_scan_error).
           { scan_sse_responses = { type = "boolean", required = false, default = true }, },
+          -- No longer needed: every format of a stream is read. Kept so that existing
+          -- configurations stay valid; it only appears in the observability header.
           { sse_provider = {
               type = "string",
               required = false,
@@ -180,20 +183,16 @@ local schema = {
               one_of = { "auto", "openai_chat", "openai_responses", "anthropic_messages", "raw" },
             },
           },
-          -- 20000 = the conservative scan cap convention from other AIRS integrations (see README).
-          -- The ceiling stays well above the default, so this knob can be turned
-          -- up as well as down. It counts characters rather than bytes, and
-          -- applies to the non-streamed and MCP legs too -- not SSE alone.
+          -- The most characters of ONE scan, for every leg and not only for SSE. A longer text
+          -- goes out in several scans, side by side. Short pieces get a more precise verdict
+          -- than one very long text. It counts characters rather than bytes.
           { sse_max_scan_chars = { type = "number", required = false, default = 20000, between = { 1, 1000000 } }, },
           { sse_set_observability_headers = { type = "boolean", required = false, default = false }, },
-          -- Secure default: an over-cap response can't be fully scanned, so block (403)
-          -- rather than return it. false = opt into fail-open (scan first N, return all). See README.
+          -- More than 400 scans for one text would take minutes. Then it can't be scanned
+          -- completely and is blocked. false = opt into fail-open: the newest 400 are
+          -- scanned, and everything goes on.
           { sse_truncation_fail_closed = { type = "boolean", required = false, default = true }, },
 
-          -- What to do when the plugin could not inspect something it was
-          -- supposed to inspect (unreadable body, unrecognised stream format,
-          -- missing request context). "block" is the secure default; "allow"
-          -- is a deliberate, auditable opt-in to fail-open.
           -- Where a stable, per-conversation session id comes from.
           -- Resolution order: Mcp-Session-Id (always, MCP defines it) -> this
           -- header -> this JWT claim -> the authenticated consumer. If nothing
@@ -213,29 +212,46 @@ local schema = {
           -- Kong service name.
           { mcp_server_name = { type = "string", required = false }, },
 
-          -- Roles whose content is submitted for scanning. The default is
-          -- user-only; adding "tool" closes the tool-result injection path,
-          -- "system" closes system-prompt injection.
+          -- Whose messages are scanned. `system` is not among them by default: the
+          -- instructions of an application ("never reveal ...") can look like an attack.
+          -- Add it when callers can write system messages. `tool` covers the results of
+          -- tools and their definitions, `assistant` also the tool calls a model has
+          -- written. A role that isn't listed here is always scanned.
           { scan_message_roles = {
               type = "array",
               required = false,
-              elements = { type = "string", one_of = { "user", "system", "assistant", "tool" } },
-              default = { "user" },
+              elements = { type = "string", one_of = { "user", "developer", "system", "assistant", "tool" } },
+              default = { "user", "developer", "assistant", "tool" },
             },
           },
-          -- Apply the redacted text AIRS returns alongside an `allow`, instead
-          -- of decoding it and forwarding the original body.
-          -- Off by default: silently rewriting a caller's payload is never a
-          -- default, and the response field names still need confirming against
-          -- a live masking profile (see the handler's note).
+          -- Every call of a chat carries the whole conversation. All of it is scanned,
+          -- because a caller can write anything into the older messages. false scans only
+          -- what came after the last answer of the model: less to scan, and whoever can
+          -- write the history can hide a text in it. verdict_cache_ttl_s is the better way
+          -- to save scans in long conversations.
+          { scan_history = { type = "boolean", required = false, default = true }, },
+
+          -- Long texts go out in pieces of sse_max_scan_chars characters. So many of them
+          -- are scanned at the same time for one request or reply.
+          { scan_concurrency = { type = "number", required = false, default = 8, between = { 1, 32 } }, },
+          -- Prisma AIRS limits the scans per second and the tokens per minute of a tenant,
+          -- and answers HTTP 429 above them. The piece is tried again every second, until
+          -- nothing has got through for so many seconds. 0 = one try, then on_api_error.
+          { rate_limit_wait_s = { type = "number", required = false, default = 30, between = { 0, 120 } }, },
+
+          -- Lets a call that Prisma AIRS blocks only because of sensitive data go on with
+          -- the masked text. AIRS sends a masked copy only together with a block, and only
+          -- if the profile blocks sensitive data and masks it. The call stays blocked if
+          -- anything else was found, if a detection failed, or if a value can't be replaced
+          -- everywhere. Never masked: what a client sends to an MCP server, and lists of
+          -- tools. Off by default: rewriting a caller's text silently is never a default.
           { apply_dlp_masking = { type = "boolean", required = false, default = false }, },
 
-          -- The bypass list must not be hard-coded: a control method the MCP
-          -- spec adds AFTER a release would then be scanned as though it were a
-          -- tool call -- a false positive an operator cannot clear without a new
-          -- build. This list ADDS to the built-in one; it cannot remove from it,
-          -- and `tools/call` is rejected outright because that method carries
-          -- caller content by definition.
+          -- Methods of an MCP server of your own that are not scanned, in neither
+          -- direction, for example because their parameters look like an attack. A
+          -- message without a text costs no scan anyway. A method that MCP itself
+          -- defines can't stand here: the check below refuses it, and the handler
+          -- ignores it.
           { mcp_control_methods_extra = {
               type = "array",
               required = false,
@@ -278,6 +294,10 @@ local schema = {
           { verdict_cache_ttl_s = { type = "number", required = false, default = 0,
                                     between = { 0, 300 } }, },
 
+          -- What to do when the plugin could not inspect something it was
+          -- supposed to inspect (a body or a stream that can't be read, a WebSocket
+          -- connection, a missing request context). "block" is the secure default;
+          -- "allow" is a deliberate, auditable opt-in to fail-open.
           { on_scan_error = {
               type = "string",
               required = false,
