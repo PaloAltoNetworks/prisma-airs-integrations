@@ -192,7 +192,7 @@ graph TD
 | **Companion** | `plugin/prisma-airs-intercept-postproxy/` | 760 | `ai-proxy`'s normalised body | no | no, refuses | You run `ai-proxy` and want to scan what the model actually received after normalisation. |
 | **Request-callout** | `plugin/request-callout/` | n/a | the request leg only | no | no | The gateway cannot load custom Lua at all. Config-only, prompt scanning only. |
 
-What this page says about scanning and masking is about the primary flavor (0.5.0). The
+What this page says about scanning and masking is about the primary flavor (3.0.0). The
 other two read less: the companion the newest user turn and the reply, the
 request-callout flavor the newest user turn.
 
@@ -240,7 +240,7 @@ Run from **this directory**. `luarocks make` resolves the rockspec's `build.modu
 paths relative to the current directory, and those paths are directory-relative.
 
 ```bash
-luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-0.5.0-1.rockspec
+luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-3.0.0-1.rockspec
 
 # and the companion lineage, if you are deploying it
 luarocks make plugin/prisma-airs-intercept-postproxy/prisma-airs-intercept-postproxy-0.3.1-1.rockspec
@@ -249,8 +249,8 @@ luarocks make plugin/prisma-airs-intercept-postproxy/prisma-airs-intercept-postp
 To produce an artifact you can checksum, ship and roll back to:
 
 ```bash
-luarocks pack prisma-airs-intercept 0.5.0-1
-sha256sum prisma-airs-intercept-0.5.0-1.all.rock
+luarocks pack prisma-airs-intercept 3.0.0-1
+sha256sum prisma-airs-intercept-3.0.0-1.all.rock
 ```
 
 ### Step 2: Tell Kong the plugin exists
@@ -336,9 +336,10 @@ a body to a temp file. `docs/DEPLOYMENT.md` records which claims are verified ho
 
 ## Upgrading from 0.4.0
 
-The settings keep their names. These things behave differently:
+The version after 0.4.0 is 3.0.0: the number now matches the name of the folder. The settings
+keep their names. These things behave differently:
 
-| What | In 0.5.0 |
+| What | In 3.0.0 |
 |---|---|
 | More is scanned | 0.4.0 read the newest message of the user and parts of the reply. Now it is every text, see [What is scanned](#what-is-scanned). A profile may find things it didn't see before. |
 | `scan_message_roles` | The default is `user`, `developer`, `assistant`, `tool`. **Kong stores the default of the time when a plugin was configured:** a database or a file written with 0.4.0 can hold `["user"]`. Add the others there. |

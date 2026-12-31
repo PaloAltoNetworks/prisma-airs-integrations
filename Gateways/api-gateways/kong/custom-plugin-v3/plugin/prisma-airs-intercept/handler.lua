@@ -27,7 +27,7 @@ local cjson = require("cjson")
 -- upside down.
 local SecurePrismaAIRSHandler = {
     PRIORITY = 890,
-    VERSION = "0.5.0",
+    VERSION = "3.0.0",
 }
 
 -- The PDK exposes alert/crit/err/warn/notice/info/debug and nothing else.

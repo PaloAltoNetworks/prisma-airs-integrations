@@ -325,14 +325,14 @@ the build breaks rather than your afternoon.
 
 ```bash
 # from custom-plugin-v3/
-luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-0.5.0-1.rockspec
+luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-3.0.0-1.rockspec
 
 # and the post-proxy companion, if you are deploying that flavor
 luarocks make plugin/prisma-airs-intercept-postproxy/prisma-airs-intercept-postproxy-0.3.1-1.rockspec
 
 # an artifact you can checksum, ship and roll back to:
-luarocks pack prisma-airs-intercept 0.5.0-1
-sha256sum prisma-airs-intercept-0.5.0-1.all.rock
+luarocks pack prisma-airs-intercept 3.0.0-1
+sha256sum prisma-airs-intercept-3.0.0-1.all.rock
 ```
 
 `luarocks pack <name> <version>` packs the *installed* rock, so for a pure-Lua
@@ -365,7 +365,7 @@ FROM kong/kong-gateway:3.14
 USER root
 COPY . /tmp/src
 RUN cd /tmp/src \
- && luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-0.5.0-1.rockspec \
+ && luarocks make plugin/prisma-airs-intercept/prisma-airs-intercept-3.0.0-1.rockspec \
  && rm -rf /tmp/src
 USER kong
 ```
