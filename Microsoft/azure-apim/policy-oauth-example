@@ -17,7 +17,7 @@
 
   Required named values (create these before deploying — see the NAMED
   VALUES REQUIRED / REUSED NAMED VALUES section at the top of
-  prisma-airs-policy-fragment-v2.1.2/panw-airs-oauth-v1.0.0):
+  prisma-airs-policy-fragment-v3/panw-airs-oauth-v1.0.1):
     - panw-client-id      SCM service account Client ID
     - panw-client-secret  SCM service account Client Secret
     - panw-tsg            Strata Cloud Manager TSG ID
@@ -43,7 +43,9 @@
                     new JProperty("ungrounded", "We lost the plot.")
                 );
             }" />
-        <set-variable name="failOpen" value="true" />
+        <set-variable name="failOpen" value="false" />
+        <!-- v3: "true" sends the masked text on instead of blocking the call, if sensitive data is the only finding. Holds for <outbound>, too -->
+        <set-variable name="applyDlpMasking" value="false" />
         <!--Recommended Entries -->
         <set-variable name="currentProfile" value="prompt-profile" />
         <!--OAuth mode (v2.1.2+) — only needs to be here, not in <outbound> too -->

@@ -16,11 +16,13 @@
                     new JProperty("ungrounded", "We lost the plot.")
                 );
             }" />
-        <set-variable name="FailOpen" value="true" />
+        <set-variable name="failOpen" value="false" />
+        <!-- v3: "true" sends the masked text on instead of blocking the call, if sensitive data is the only finding. Holds for <outbound>, too -->
+        <set-variable name="applyDlpMasking" value="false" />
         <!--Recommended Entries -->
         <set-variable name="currentProfile" value="prompt-profile" />
         <!--Mandatory Entries -->
-        <set-variable name="ScanType" value="prompt" />
+        <set-variable name="scanType" value="prompt" />
         <include-fragment fragment-id="panw-airs-scan" />
     </inbound>
     <backend>
@@ -29,11 +31,11 @@
     <outbound>
         <base />
         <!--Optional Entries -->
-        <set-variable name="FailOpen" value="false" />
+        <set-variable name="failOpen" value="false" />
         <!--Recommended Entries -->
         <set-variable name="currentProfile" value="response-profile" />
         <!--Mandatory Entries -->
-        <set-variable name="ScanType" value="response" />
+        <set-variable name="scanType" value="response" />
         <include-fragment fragment-id="panw-airs-scan" />
     </outbound>
     <on-error>
