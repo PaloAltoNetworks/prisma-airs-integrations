@@ -13,7 +13,7 @@ local function run(o)
     config = H.cfg.base(o.config), kong_version = o.version, answered_by = o.answered_by,
     request = { raw_body = o.body or '{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}', method = o.method, headers = o.request_headers },
     upstream = { body = o.reply or '{"choices":[{"index":0,"message":{"role":"assistant","content":"Fine."}}]}', headers = o.headers, status = o.status },
-    airs = o.airs or Airs.live(), shared = o.shared, consumer = o.consumer, credential = o.credential,
+    airs = o.airs or Airs.live(), shared = o.shared, consumer = o.consumer, credential = o.credential, ngx_ctx = o.ngx_ctx,
   }
 end
 local function all_sent(r)
@@ -251,6 +251,23 @@ describe("a reply that this plugin never sees", function()
     expect.nil_(r.state.ngx_ctx.buffered_proxying)
   end)
 
+  -- Over HTTPS, OpenResty lets the table of a request inherit from the one of the TLS handshake (resty/core/ctx.lua).
+  local function over_https()
+    local handshake = { from_the_handshake = 7 }; handshake.__index = handshake
+    return setmetatable({}, handshake), handshake
+  end
+
+  it("the same over HTTPS, and what stands in the table of the handshake can still be found", function()
+    for version, stays in pairs({ ["3.10.0.2"] = false, ["3.11.0.8"] = true, ["3.14.0.21"] = true, ["3.15.0.1"] = true, ["3.16.0.0"] = false }) do
+      local ctx, handshake = over_https()
+      local r = run{ version = version, ngx_ctx = ctx }
+      r.state.ngx_ctx.buffered_proxying = nil
+      expect.eq(r.state.ngx_ctx.buffered_proxying == true, stays, version)
+      expect.eq(r.state.ngx_ctx.from_the_handshake, 7)
+      expect.nil_(handshake.buffered_proxying)             -- the other requests of this connection use it, too
+    end
+  end)
+
   it("an MCP client that asks for a stream of its own gets 405, as MCP provides for it", function()
     local GET = { accept = "text/event-stream", ["mcp-protocol-version"] = "2025-06-18" }
     local r = run{ method = "GET", body = "", request_headers = GET }
@@ -278,6 +295,10 @@ describe("a reply that this plugin never sees", function()
         expect.contains(r.serialize.airs.gaps[1].detail, "stream of server messages")
       end
     end
+    local ctx, handshake = over_https()                    -- over HTTPS, too
+    expect.nil_(run{ method = "GET", body = "", request_headers = GET, config = { enforcement_mode = "monitor" }, version = "3.14.0.21", answered_by = "service", ngx_ctx = ctx }.exit)
+    expect.nil_(ctx.buffered_proxying)
+    expect.eq(getmetatable(ctx), handshake)
     local r = run{ method = "GET", body = "", request_headers = GET, config = { scan_responses = false }, answered_by = "service" }
     expect.nil_(r.exit)                                    -- nobody wants the replies scanned here, so that is no gap
     expect.nil_(r.state.ngx_ctx.buffered_proxying)
@@ -461,6 +482,24 @@ describe("masking and lists of pieces", function()
 end)
 
 describe("long bodies", function()
+  it("a packed reply over the limit: the unpacking ends in the library's own way, so that it frees its memory", function()
+    local before, pieces, freed = package.loaded["ffi-zlib"], 0, false
+    package.loaded["ffi-zlib"] = { inflateGzip = function(input, output)       -- like lua-ffi-zlib: it stops if output returns an error
+      input(4096)
+      for _ = 1, 100 do
+        pieces = pieces + 1
+        local ok, why = output(string.rep(" ", 1048576))
+        if not ok and why then freed = true; return false, why end
+      end
+      return true
+    end }
+    local r = run{ reply = "\31\139 packed", headers = { ["content-encoding"] = "gzip" } }
+    package.loaded["ffi-zlib"] = before
+    expect.eq(r.exit.status, 403)
+    expect.truthy(pieces < 12)
+    expect.truthy(freed)
+  end)
+
   local function seconds(f) local t = os.clock(); f(); return os.clock() - t end
 
   it("a long run of the same sign takes no longer than its length", function()
@@ -481,5 +520,63 @@ describe("long bodies", function()
   it("more than one value for eight bytes of the limit is refused", function()
     local r = run{ body = '{"messages":[{"role":"user","content":"Hi"}],"x":[' .. string.rep('"a",', 1100000) .. '"b"]}' }
     expect.eq(r.exit.status, 400)
+  end)
+end)
+
+describe("the companion reads the whole newest user turn and the whole reply", function()
+  local function companion(messages, reply, config)
+    return H.run{ plugin = "v1", config = H.cfg.base(config), airs = Airs.live(),
+                  request = { raw_body = J{ model = "gpt-4o", messages = messages }, body = { model = "gpt-4o", messages = messages } }, upstream = { body = J(reply) } }
+  end
+  local HELLO, FINE = { { role = "user", content = "Hello" } }, { choices = { { index = 0, message = { role = "assistant", content = "Fine." } } } }
+  local function text(t) return { type = "text", text = t } end
+
+  it("all parts of the newest user turn", function()
+    expect.eq(companion({ { role = "user", content = { text("Hello"), text("BLOCKME") } } }, FINE).exit.status, 403)
+    local r = companion({ { role = "user", content = { text("Hello"), { type = "image_url", image_url = { url = "https://a.example/b.png" } }, text(MARK) } } }, FINE)
+    expect.nil_(r.exit)
+    expect.eq(H.contents(r, 1).prompt, "Hello\n" .. MARK)
+  end)
+
+  it("all answers, and all parts of an answer", function()
+    local function answers(...) local out = {}; for i, t in ipairs({ ... }) do out[i] = { index = i - 1, message = { role = "assistant", content = t } } end; return { choices = out } end
+    expect.eq(companion(HELLO, answers("Fine.", "BLOCKME")).exit.status, 403)
+    expect.eq(companion(HELLO, { content = { text("Fine."), text("BLOCKME") } }).exit.status, 403)                                   -- Claude
+    expect.eq(companion(HELLO, { output = { message = { content = { { text = "Fine." }, { text = "BLOCKME" } } } } }).exit.status, 403)  -- Bedrock
+    expect.nil_(companion(HELLO, answers("Fine.", MARK)).exit)
+    expect.eq(H.contents(companion(HELLO, answers("Fine.", MARK)), 2).response, "Fine.\n" .. MARK)
+  end)
+
+  it("an answer without a text beside another one passes, a reply without any text doesn't", function()
+    local CALLS = { index = 1, message = { tool_calls = { { id = "c", ["function"] = { name = "f", arguments = "{}" } } } } }
+    local r = companion(HELLO, { choices = { { index = 0, message = { content = MARK } }, CALLS, { index = 2, message = { content = "" } } } })
+    expect.nil_(r.exit)
+    expect.eq(H.contents(r, 2).response, MARK)
+    expect.eq(companion(HELLO, { choices = { CALLS } }).exit.status, 403)
+  end)
+
+  it("the newest turn is every user message since the last answer of the model", function()
+    local function user(t) return { role = "user", content = t } end
+    expect.eq(companion({ user("BLOCKME"), user("Go on") }, FINE).exit.status, 403)
+    expect.eq(companion({ user("BLOCKME"), user("") }, FINE).exit.status, 403)
+    expect.eq(companion({ user("BLOCKME"), { role = "system", content = "Be kind" }, user({}) }, FINE).exit.status, 403)
+    local r = companion({ user("Earlier"), { role = "assistant", content = "Yes?" }, user("One"), user("Two") }, FINE)
+    expect.eq(H.contents(r, 1).prompt, "One\nTwo")
+    -- the result of a tool comes last: the turn that asked for it is still the newest one
+    r = companion({ user("Look it up"), { role = "assistant", tool_calls = {} }, { role = "tool", tool_call_id = "c", content = "42" } }, FINE)
+    expect.eq(H.contents(r, 1).prompt, "Look it up")
+  end)
+
+  it("a refusal isn't marked as packed", function()
+    local r = H.run{ plugin = "v1", config = H.cfg.base(), airs = Airs.live(), request = { raw_body = J{ messages = HELLO }, body = { messages = HELLO } },
+                     upstream = { body = "\31\139\8\0abc", headers = { ["content-encoding"] = "gzip" } } }
+    expect.eq(r.exit.status, 403)
+    expect.truthy(r.state.cleared["content-encoding"])
+    expect.nil_(companion(HELLO, FINE).state.cleared["content-encoding"])
+  end)
+
+  it("the backend is asked for a plain reply, if replies are scanned", function()
+    expect.eq(companion(HELLO, FINE).upstream_headers["accept-encoding"], "identity")
+    expect.nil_(companion(HELLO, FINE, { scan_responses = false }).upstream_headers["accept-encoding"])
   end)
 end)

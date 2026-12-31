@@ -3567,8 +3567,8 @@ local function reply_header(name)
     return header_of(function() return ngx.header[name] end, function() return kong.response.get_header(name) end)
 end
 
--- What Content-Encoding can say about a request that isn't packed. A charset doesn't belong
--- there, but some clients write it.
+-- What Content-Encoding can say about a body that isn't packed. A charset doesn't belong there, but some programs
+-- write it. "none" keeps a proxy from packing a stream.
 local NOT_PACKED = set("identity", "none", "utf-8", "utf8")
 
 -- What a request in a form carries: the values and names of its fields, and text files.
@@ -3713,8 +3713,9 @@ local function run_zlib(way, s, most)
     end
     local function output(part)
         size = size + #part
-        if most and size > most then error("too long") end
+        if most and size > most then return nil, "too long" end      -- no error(): the library frees its memory only if it ends itself
         out[#out + 1] = part
+        return true
     end
     local ok2, done = pcall(zlib[way], input, output)
     return ok2 and done and concat(out) or nil
@@ -3860,9 +3861,10 @@ local function keep_buffering()
     local version = (tonumber(major) or 0) * 1000 + (tonumber(minor) or 0)
     if version < 3011 or version > 3015 then return end
     pcall(function()
-        if ngx.ctx.buffered_proxying and not getmetatable(ngx.ctx) then
+        if ngx.ctx.buffered_proxying then
             ngx.ctx.buffered_proxying = nil
-            setmetatable(ngx.ctx, { __index = { buffered_proxying = true } })
+            -- Over HTTPS the table has a default already, the one of the handshake: it stays, behind this one.
+            setmetatable(ngx.ctx, { __index = setmetatable({ buffered_proxying = true }, getmetatable(ngx.ctx)) })
         end
     end)
 end
@@ -3873,7 +3875,8 @@ local function let_it_flow()
         ngx.ctx.prisma_airs_flows = true                -- for needs_response_buffering, below
         ngx.ctx.buffered_proxying = nil
         local default = getmetatable(ngx.ctx)
-        if default and type(default.__index) == "table" and default.__index.buffered_proxying then setmetatable(ngx.ctx, nil) end
+        default = default and default.__index
+        if type(default) == "table" and rawget(default, "buffered_proxying") then setmetatable(ngx.ctx, getmetatable(default)) end
     end)
 end
 
@@ -4271,7 +4274,7 @@ function SecurePrismaAIRSHandler:response(config)
     local encoding = lower(trim(reply_header("Content-Encoding")))
     if encoding == "gzip" or encoding == "x-gzip" then
         packed, whole = true, inflate(raw, cap)
-    elseif encoding ~= "" and encoding ~= "identity" and encoding ~= "none" then
+    elseif encoding ~= "" and not NOT_PACKED[encoding] then
         whole = nil
     end
     local content_type = get_response_content_type()

@@ -6,7 +6,7 @@ the response leg.
 
 Fails closed by default, scans both legs, can send masked text on instead of blocking a
 call, returns MCP denials in-protocol so a client session survives them, and ships a
-574-assertion test suite that runs in one command.
+583-assertion test suite that runs in one command.
 
 Coming from 0.4.0? See [Upgrading from 0.4.0](#upgrading-from-040): more is scanned by
 default.
@@ -93,7 +93,9 @@ question that a server asks in the middle of a call (`sampling/createMessage`,
 of server messages with `GET` gets HTTP 405, MCP's answer for "there is no such stream". The
 rest of an interrupted answer (`Last-Event-ID`) is fetched and scanned like every other
 reply. In monitor mode, and with `on_scan_error: allow`, such a stream goes on message by
-message without a scan, and the log says so.
+message without a scan, and the log says so. Over HTTPS, Kong itself holds short messages
+back, with and without this plugin, unless the route has `response_buffering: false` or the
+server sends `X-Accel-Buffering: no`.
 
 Measured against a live tenant: a prompt injection in a `resources/read` URI, in
 `prompts/get` arguments, in a `completion/complete` value, in a vendor method's
@@ -193,8 +195,10 @@ graph TD
 | **Request-callout** | `plugin/request-callout/` | n/a | the request leg only | no | no | The gateway cannot load custom Lua at all. Config-only, prompt scanning only. |
 
 What this page says about scanning and masking is about the primary flavor (3.0.0). The
-other two read less: the companion the newest user turn and the reply, the
-request-callout flavor the newest user turn.
+other two read less. The companion reads the text of the newest user turn and the text of
+every answer. It doesn't read files and documents beside that text, a model's reasoning,
+the titles of sources, tool calls, earlier turns or system messages. The request-callout
+flavor reads the newest user turn.
 
 The two v3 Lua flavors above install side by side on one gateway and can be used on
 different routes: they declare distinct plugin names, so a data plane can no longer be
@@ -319,7 +323,7 @@ logs.
 ## Validation
 
 This plugin ships
-**574 assertions** that run in one command, on LuaJIT with the real `lua-cjson` —
+**583 assertions** that run in one command, on LuaJIT with the real `lua-cjson` —
 the same runtime Kong uses, so Lua 5.1 semantics are exercised rather than assumed.
 
 ```bash
@@ -359,7 +363,7 @@ keep their names. These things behave differently:
 | A packed request (`Content-Encoding`), and a form | Packed requests are refused with a 400. Forms are read now, as `multipart/form-data` or urlencoded. |
 | A WebSocket connection | Is refused: no plugin can read what goes through it. |
 | A reply without a body, on Kong before 3.12 | Passes. MCP servers answer notifications that way. |
-| The companion | Is 0.3.1 now. It treats WebSocket connections in the same way; nothing else has changed. |
+| The companion | Is 0.3.1 now. It treats WebSocket connections in the same way. It reads all text parts of the newest user turn (every user message since the model's last answer) and the text of every answer, where 0.3.0 read only one of them, and asks the backend for a plain reply, because it can't read a packed one. |
 | What Prisma AIRS refuses (HTTP 400, 413, 422, for example a profile that doesn't exist) | Follows `on_scan_error`, not `on_api_error`: a caller could cause it. |
 | `sse_provider` | Has no effect any more: every format is read. |
 | Several short scans instead of one | The record has one entry for each leg, `scans` says how many were sent for it. |

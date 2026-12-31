@@ -46,7 +46,7 @@ entry, so **installing the v3 primary replaces v1 or v2 on that gateway** — it
 not run alongside it. There is one plugin by that name on a data plane, and the files
 on disk decide which one it is.
 
-Two consequences an operator has to plan for:
+Three consequences an operator has to plan for:
 
 | | v1 | v2 | v3 primary |
 |---|:---:|:---:|:---:|
@@ -60,9 +60,17 @@ Two consequences an operator has to plan for:
    *earlier*. The "Runs after" row in §1 states where 890 lands: after `jwt`,
    `key-auth`, `oauth2`, `acl` and `rate-limiting`, and before Kong's AI plugin band
    at ~760-780. Re-read your route's plugin list against that before cutting over.
-2. **Your existing plugin config stays valid, and that is the trap.** v3's schema is
-   a strict superset — 44 declared fields against v2's 15 and v1's 7, with none
-   removed or renamed — so a config row written for v1 or v2 still loads. What it
+2. **Three settings of v1 and v2 need a change first.** Kong refuses the config
+   otherwise. `kong config parse` shows it before the cut-over.
+
+   | In v1 or v2 | v3 wants | Why |
+   |---|---|---|
+   | `profile_claim` without `fallback_profile_name` | `fallback_profile_name`, for example with the value of `profile_name`, which v2 took in this case | The profile for a caller without the claim has to be named. |
+   | `profile_claim` without `profile_claim_map` | `profile_claim_map` or `profile_claim_allow` | v2 took the claim's value as the name of the profile. Whoever holds a token would choose the profile. |
+   | `api_endpoint` with `http://` | `https://` | The API key travels in a header. |
+3. **All other settings stay valid, and that is the trap.** v3 knows every setting of
+   v1 and v2 under the same name — 44 declared fields against v2's 15 and v1's 7 — so
+   a config row written for them still loads. What it
    does not carry is any opinion about the 29 fields v3 adds, so those take their
    defaults the moment you cut over. Four of them change behaviour on a route that
    previously had none: `scan_responses` defaults to **true**, so the response leg
@@ -302,7 +310,7 @@ is different there:
 |---|---|
 | 3.12 to 3.17 | Nothing. |
 | 3.9, 3.10, 3.11 | A masked reply ends the `response` phase. Plugins with a lower priority that also use this phase don't see that reply. With `ai-proxy` in front of a model that has a format of its own (Claude, Gemini), the client gets a masked reply in that format, not in OpenAI's. |
-| 3.8 | The same. And a client that speaks HTTP/2 is refused: this version of Kong can't show a plugin the reply to it. Leave `http2` out of `proxy_listen`, or upgrade. |
+| 3.8 | The same. And a client that speaks HTTP/2 is refused: this version of Kong can't show a plugin the reply to it. Leave `http2` out of `proxy_listen`, or upgrade. With `ai-proxy` on the route, a refused reply arrives without the text of the refusal, and the client waits for it until it gives up (3.8.0). |
 | 3.4, 3.7 | The same as 3.8. And Kong can't read a request there that is larger than nginx's buffer, 8 KB by default. Set `nginx_http_client_body_buffer_size` to `max_request_body_bytes`, or longer requests end with a 413. |
 
 **WebSocket.** Kong passes a WebSocket connection on without showing any plugin what goes

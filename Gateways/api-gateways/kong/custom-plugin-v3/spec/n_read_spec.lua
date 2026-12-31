@@ -174,6 +174,15 @@ describe("a reply of a model", function()
     expect.truthy(H.logged(r, "scan gap"))
   end)
 
+  it("a reply that isn't packed, and says so in other words, is scanned", function()
+    for _, word in ipairs({ "none", "utf-8", "UTF8", "Identity" }) do
+      local r = run{ reply = '{"choices":[{"message":{"content":"' .. MARK .. '"}}]}', headers = { ["content-encoding"] = word } }
+      expect.nil_(r.exit, word)
+      expect.contains(sent(r, "response", 2), MARK)
+      expect.eq(run{ reply = '{"choices":[{"message":{"content":"BLOCKME"}}]}', headers = { ["content-encoding"] = word } }.exit.status, 403)
+    end
+  end)
+
   it("the backend is asked for a plain reply", function() expect.eq(run{}.upstream_headers["accept-encoding"], "identity") end)
 
   for name, stream in pairs({
