@@ -1,0 +1,770 @@
+[
+ {
+  "file": "converse-n7.bin",
+  "size": 1663,
+  "frames": 11,
+  "format": "bedrock-converse",
+  "json": {
+   "output": {
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "text": "AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot "
+      }
+     ]
+    }
+   },
+   "stopReason": "end_turn",
+   "usage": {
+    "inputTokens": 5,
+    "outputTokens": 7,
+    "totalTokens": 12
+   },
+   "metrics": {
+    "latencyMs": 10
+   }
+  }
+ },
+ {
+  "file": "invoke-n7.bin",
+  "size": 2724,
+  "frames": 12,
+  "format": "bedrock-invoke",
+  "json": {
+   "id": "msg_lab",
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot "
+    }
+   ],
+   "model": "lab",
+   "usage": {
+    "input_tokens": 5,
+    "output_tokens": 7
+   },
+   "stop_reason": "end_turn"
+  }
+ },
+ {
+  "file": "converse-many.bin",
+  "size": 47876,
+  "frames": 304,
+  "format": "bedrock-converse",
+  "json": {
+   "output": {
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "text": "AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo foxtrot AIRSIBM-MARKER alpha bravo charlie delta echo "
+      }
+     ]
+    }
+   },
+   "stopReason": "end_turn",
+   "usage": {
+    "inputTokens": 5,
+    "outputTokens": 300,
+    "totalTokens": 305
+   },
+   "metrics": {
+    "latencyMs": 10
+   }
+  }
+ },
+ {
+  "file": "converse-bad-prelude.bin",
+  "size": 1350,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "prelude-crc",
+   "frame": 2
+  }
+ },
+ {
+  "file": "converse-bad-message.bin",
+  "size": 1350,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "message-crc",
+   "frame": 2
+  }
+ },
+ {
+  "file": "converse-cut-mid.bin",
+  "size": 1343,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "message-crc",
+   "frame": 2
+  }
+ },
+ {
+  "file": "invoke-bad-prelude.bin",
+  "size": 2264,
+  "format": "bedrock-invoke",
+  "error": {
+   "code": "prelude-crc",
+   "frame": 2
+  }
+ },
+ {
+  "file": "invoke-bad-message.bin",
+  "size": 2264,
+  "format": "bedrock-invoke",
+  "error": {
+   "code": "message-crc",
+   "frame": 2
+  }
+ },
+ {
+  "file": "converse-cut-end.bin",
+  "size": 1343,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "cut",
+   "frame": 8
+  }
+ },
+ {
+  "file": "cut-prelude.bin",
+  "size": 884,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "cut",
+   "frame": 6
+  }
+ },
+ {
+  "file": "converse-exc-end.bin",
+  "size": 1492,
+  "frames": 10,
+  "format": "bedrock-converse",
+  "exception": {
+   "type": "throttlingException",
+   "message": "lab throttling",
+   "said": {
+    "message": "lab throttling"
+   },
+   "before": {
+    "output": {
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "text": "AIRSIBM-MARKER alpha bravo charlie delta "
+       }
+      ]
+     }
+    },
+    "stopReason": "end_turn",
+    "usage": {
+     "inputTokens": 5,
+     "outputTokens": 5,
+     "totalTokens": 10
+    },
+    "metrics": {
+     "latencyMs": 10
+    }
+   }
+  }
+ },
+ {
+  "file": "invoke-exc-end.bin",
+  "size": 2406,
+  "frames": 11,
+  "format": "bedrock-invoke",
+  "exception": {
+   "type": "throttlingException",
+   "message": "lab throttling",
+   "said": {
+    "message": "lab throttling"
+   },
+   "before": {
+    "id": "msg_lab",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "AIRSIBM-MARKER alpha bravo charlie delta "
+     }
+    ],
+    "model": "lab",
+    "usage": {
+     "input_tokens": 5,
+     "output_tokens": 5
+    },
+    "stop_reason": "end_turn"
+   }
+  }
+ },
+ {
+  "file": "converse-exc-mid.bin",
+  "size": 732,
+  "frames": 5,
+  "format": "bedrock-converse",
+  "exception": {
+   "type": "modelStreamErrorException",
+   "message": "lab stream error",
+   "said": {
+    "message": "lab stream error"
+   },
+   "before": {
+    "output": {
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "text": "AIRSIBM-MARKER alpha bravo "
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "file": "invoke-exc-mid.bin",
+  "size": 1121,
+  "frames": 5,
+  "format": "bedrock-invoke",
+  "exception": {
+   "type": "throttlingException",
+   "message": "lab throttling",
+   "said": {
+    "message": "lab throttling"
+   },
+   "before": {
+    "id": "msg_lab",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "AIRSIBM-MARKER alpha "
+     }
+    ],
+    "model": "lab",
+    "usage": {
+     "input_tokens": 5,
+     "output_tokens": 1
+    }
+   }
+  }
+ },
+ {
+  "file": "converse-exc-then-more.bin",
+  "size": 572,
+  "frames": 4,
+  "format": "bedrock-converse",
+  "unreadable": "follows the throttlingException"
+ },
+ {
+  "file": "converse-error-frame.bin",
+  "size": 374,
+  "frames": 3,
+  "format": "bedrock-converse",
+  "exception": {
+   "type": "InternalFailure",
+   "message": "lab error",
+   "said": "lab error",
+   "before": {
+    "output": {
+     "message": {
+      "role": "assistant",
+      "content": [
+       {
+        "text": "AIRSIBM-MARKER "
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "file": "invoke-error-event.bin",
+  "size": 964,
+  "frames": 4,
+  "format": "bedrock-invoke",
+  "exception": {
+   "type": "overloaded_error",
+   "message": "Overloaded",
+   "said": {
+    "type": "error",
+    "error": {
+     "type": "overloaded_error",
+     "message": "Overloaded"
+    }
+   },
+   "before": {
+    "id": "msg_lab",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "AIRSIBM-MARKER "
+     }
+    ],
+    "model": "lab",
+    "usage": {
+     "input_tokens": 5,
+     "output_tokens": 1
+    }
+   }
+  }
+ },
+ {
+  "file": "converse-reasoning-tool.bin",
+  "size": 2399,
+  "frames": 15,
+  "format": "bedrock-converse",
+  "json": {
+   "output": {
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "reasoningContent": {
+        "reasoningText": {
+         "text": "Checking AIRSIBM-MARKER first.",
+         "signature": "c2lnLWdlbg=="
+        }
+       }
+      },
+      {
+       "text": "Looking up AIRSIBM-1234."
+      },
+      {
+       "toolUse": {
+        "toolUseId": "tooluse_gen",
+        "name": "order_status",
+        "input": {
+         "order_id": "AIRSIBM-1234"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "stopReason": "tool_use",
+   "usage": {
+    "inputTokens": 9,
+    "outputTokens": 30,
+    "totalTokens": 39
+   },
+   "metrics": {
+    "latencyMs": 1
+   }
+  }
+ },
+ {
+  "file": "invoke-thinking-tool.bin",
+  "size": 3982,
+  "frames": 18,
+  "format": "bedrock-invoke",
+  "json": {
+   "id": "msg_gen",
+   "type": "message",
+   "role": "assistant",
+   "model": "lab",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "Checking AIRSIBM-MARKER first.",
+     "signature": "c2lnLWdlbg=="
+    },
+    {
+     "type": "text",
+     "text": "Looking up AIRSIBM-1234."
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_gen",
+     "name": "order_status",
+     "input": {
+      "order_id": "AIRSIBM-1234"
+     }
+    }
+   ],
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "usage": {
+    "input_tokens": 9,
+    "output_tokens": 30
+   }
+  }
+ },
+ {
+  "file": "invoke-bad-base64.bin",
+  "size": 114,
+  "frames": 1,
+  "format": "bedrock-invoke",
+  "unreadable": "not base64"
+ },
+ {
+  "file": "invoke-not-anthropic.bin",
+  "size": 159,
+  "frames": 1,
+  "format": "bedrock-invoke",
+  "unreadable": "not an Anthropic event"
+ },
+ {
+  "file": "converse-unknown-delta.bin",
+  "size": 280,
+  "frames": 2,
+  "format": "bedrock-converse",
+  "json": {
+   "output": {
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "futureKind": {
+        "note": "x"
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "file": "converse-unknown-event.bin",
+  "size": 664,
+  "frames": 5,
+  "format": "bedrock-converse",
+  "json": {
+   "output": {
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "text": "AIRSIBM-MARKER ready"
+      }
+     ]
+    }
+   },
+   "other_events": {
+    "futureEvent": {
+     "note": "x"
+    }
+   }
+  }
+ },
+ {
+  "file": "converse-no-message-type.bin",
+  "size": 96,
+  "frames": 1,
+  "format": "bedrock-converse",
+  "unreadable": "no :message-type"
+ },
+ {
+  "file": "converse-payload-not-json.bin",
+  "size": 126,
+  "frames": 1,
+  "format": "bedrock-converse",
+  "unreadable": "is not JSON"
+ },
+ {
+  "file": "empty.bin",
+  "size": 0,
+  "frames": 0,
+  "format": "bedrock-converse",
+  "json": {
+   "output": {
+    "message": {
+     "role": "assistant",
+     "content": []
+    }
+   }
+  }
+ },
+ {
+  "file": "headers-all-types.bin",
+  "size": 251,
+  "frames": 1,
+  "headers": [
+   {
+    "name": ":message-type",
+    "type": 7,
+    "value": "event"
+   },
+   {
+    "name": ":event-type",
+    "type": 7,
+    "value": "probe"
+   },
+   {
+    "name": "bool-true",
+    "type": 0,
+    "value": true
+   },
+   {
+    "name": "bool-false",
+    "type": 1,
+    "value": false
+   },
+   {
+    "name": "byte",
+    "type": 2,
+    "value": -7
+   },
+   {
+    "name": "short",
+    "type": 3,
+    "value": -300
+   },
+   {
+    "name": "integer",
+    "type": 4,
+    "value": -70000
+   },
+   {
+    "name": "long",
+    "type": 5,
+    "value": -5000000000
+   },
+   {
+    "name": "long-big",
+    "type": 5,
+    "bigint": "4611686018427387905"
+   },
+   {
+    "name": "bytes",
+    "type": 6,
+    "hex": "0001feff"
+   },
+   {
+    "name": "string",
+    "type": 7,
+    "value": "AIRSIBM-MARKER café"
+   },
+   {
+    "name": "timestamp",
+    "type": 8,
+    "value": 1793954398123
+   },
+   {
+    "name": "uuid",
+    "type": 9,
+    "value": "a1b2c3d4-e5f6-4789-8abc-def012345678"
+   }
+  ],
+  "payload": "{\"text\":\"AIRSIBM-MARKER\"}"
+ },
+ {
+  "file": "headers-extremes.bin",
+  "size": 260,
+  "frames": 1,
+  "headers": [
+   {
+    "name": "byte-min",
+    "type": 2,
+    "value": -128
+   },
+   {
+    "name": "byte-max",
+    "type": 2,
+    "value": 127
+   },
+   {
+    "name": "short-min",
+    "type": 3,
+    "value": -32768
+   },
+   {
+    "name": "short-max",
+    "type": 3,
+    "value": 32767
+   },
+   {
+    "name": "integer-min",
+    "type": 4,
+    "value": -2147483648
+   },
+   {
+    "name": "integer-max",
+    "type": 4,
+    "value": 2147483647
+   },
+   {
+    "name": "long-min",
+    "type": 5,
+    "bigint": "-9223372036854775808"
+   },
+   {
+    "name": "long-max",
+    "type": 5,
+    "bigint": "9223372036854775807"
+   },
+   {
+    "name": "long-safe",
+    "type": 5,
+    "value": 9007199254740991
+   },
+   {
+    "name": "long-unsafe",
+    "type": 5,
+    "bigint": "9007199254740993"
+   },
+   {
+    "name": "bytes-empty",
+    "type": 6,
+    "hex": ""
+   },
+   {
+    "name": "string-empty",
+    "type": 7,
+    "value": ""
+   },
+   {
+    "name": "timestamp-zero",
+    "type": 8,
+    "value": 0
+   },
+   {
+    "name": "timestamp-before-1970",
+    "type": 8,
+    "value": -86400000
+   }
+  ],
+  "payload": ""
+ },
+ {
+  "file": "bad-header-type.bin",
+  "size": 69,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "unknown value type 12"
+ },
+ {
+  "file": "bad-header-overrun.bin",
+  "size": 76,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "runs past the headers"
+ },
+ {
+  "file": "bad-header-empty-name.bin",
+  "size": 68,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "empty name"
+ },
+ {
+  "file": "bad-header-name-cut.bin",
+  "size": 67,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "name runs past"
+ },
+ {
+  "file": "bad-header-no-type.bin",
+  "size": 68,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "no value type"
+ },
+ {
+  "file": "bad-header-dup.bin",
+  "size": 113,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "appears twice"
+ },
+ {
+  "file": "bad-header-utf8.bin",
+  "size": 73,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "not UTF-8"
+ },
+ {
+  "file": "bad-header-uuid-cut.bin",
+  "size": 79,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 0
+  },
+  "message": "runs past the headers"
+ },
+ {
+  "file": "bad-header-second-frame.bin",
+  "size": 187,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "header",
+   "frame": 1
+  },
+  "message": "unknown value type 13"
+ },
+ {
+  "file": "bad-length-short.bin",
+  "size": 90,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "length",
+   "frame": 0
+  },
+  "message": "below the 16-byte minimum"
+ },
+ {
+  "file": "bad-length-headers.bin",
+  "size": 90,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "length",
+   "frame": 0
+  },
+  "message": "does not fit"
+ },
+ {
+  "file": "bad-length-huge.bin",
+  "size": 90,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "length",
+   "frame": 0
+  },
+  "message": "above the 16 MiB limit"
+ },
+ {
+  "file": "bad-length-big-headers.bin",
+  "size": 90,
+  "format": "bedrock-converse",
+  "error": {
+   "code": "length",
+   "frame": 0
+  },
+  "message": "above the 128 KiB limit"
+ }
+]

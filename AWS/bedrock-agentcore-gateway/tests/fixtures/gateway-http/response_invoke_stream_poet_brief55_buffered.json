@@ -1,0 +1,49 @@
+{
+ "scenario": "invoke_stream_poet_brief55_buffered",
+ "route": "invoke_stream",
+ "case": "poet_brief55_buffered",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders; the event-stream frames rebuilt with placeholders inside (fresh checksums)",
+ "markers": [],
+ "batch": null,
+ "received_offset_s": 1.084,
+ "probe_action": "pass",
+ "event_bytes": 4261,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/model/example-bedrock/global.globex.poet-brief-5-5/invoke-with-response-stream",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJnbG9iZXhfdmVyc2lvbiI6ICJiZWRyb2NrLTIwMjMtMDUtMzEiLCAibWF4X3Rva2VucyI6IDY0LCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInVzZXIiLCAiY29udGVudCI6ICJTYXkgaGVsbG8gaW4gdGhyZWUgd29yZHMuIChub25jZSBlOWI4M2M1ZikifV19"
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000014",
+     "X-Amzn-Bedrock-Content-Type": "application/json",
+     "Date": "Sat, 19 Dec 2026 00:21:30 GMT",
+     "Content-Type": "application/vnd.amazon.eventstream"
+    },
+    "body": "AAAC+wAAAEv2AIc2CzpldmVudC10eXBlBwAFY2h1bmsNOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJieXRlcyI6ImV5SjBlWEJsSWpvaWJXVnpjMkZuWlY5emRHRnlkQ0lzSW0xbGMzTmhaMlVpT25zaWJXOWtaV3dpT2lKd2IyVjBMV0p5YVdWbUxUVXROU0lzSW1sa0lqb2liWE5uWDJKa2NtdGZhbXd6Tm0xME5XVXpaMjEwTTJRMGNYRnlhSFl5YVdRM1lXRTJaV2xpZEdKMWFuTnZkelExTlhOelpHRmhjMjkxZG5BeWNTSXNJblI1Y0dVaU9pSnRaWE56WVdkbElpd2ljbTlzWlNJNkltRnpjMmx6ZEdGdWRDSXNJbU52Ym5SbGJuUWlPbHRkTENKamIyNTBZV2x1WlhJaU9tNTFiR3dzSW5OMGIzQmZjbVZoYzI5dUlqcHVkV3hzTENKemRHOXdYM05sY1hWbGJtTmxJanB1ZFd4c0xDSnpkRzl3WDJSbGRHRnBiSE1pT201MWJHd3NJblZ6WVdkbElqcDdJbWx1Y0hWMFgzUnZhMlZ1Y3lJNk1qZ3NJbU5oWTJobFgyTnlaV0YwYVc5dVgybHVjSFYwWDNSdmEyVnVjeUk2TUN3aVkyRmphR1ZmY21WaFpGOXBibkIxZEY5MGIydGxibk1pT2pBc0ltTmhZMmhsWDJOeVpXRjBhVzl1SWpwN0ltVndhR1Z0WlhKaGJGODFiVjlwYm5CMWRGOTBiMnRsYm5NaU9qQXNJbVZ3YUdWdFpYSmhiRjh4YUY5cGJuQjFkRjkwYjJ0bGJuTWlPakI5TENKdmRYUndkWFJmZEc5clpXNXpJam8wTENKelpYSjJhV05sWDNScFpYSWlPaUp6ZEdGdVpHRnlaQ0o5ZlgwPSIsInAiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ekFCQyJ9MugDjwAAAPgAAABL/Ghc7Qs6ZXZlbnQtdHlwZQcABWNodW5rDTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29uDTptZXNzYWdlLXR5cGUHAAVldmVudHsiYnl0ZXMiOiJleUowZVhCbElqb2lZMjl1ZEdWdWRGOWliRzlqYTE5emRHRnlkQ0lzSW1sdVpHVjRJam93TENKamIyNTBaVzUwWDJKc2IyTnJJanA3SW5SNWNHVWlPaUowWlhoMElpd2lkR1Y0ZENJNklpSjlmUT09IiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6In2rrhIPAAABAwAAAEsI0O4ECzpldmVudC10eXBlBwAFY2h1bmsNOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJieXRlcyI6ImV5SjBlWEJsSWpvaVkyOXVkR1Z1ZEY5aWJHOWphMTlrWld4MFlTSXNJbWx1WkdWNElqb3dMQ0prWld4MFlTSTZleUowZVhCbElqb2lkR1Y0ZEY5a1pXeDBZU0lzSW5SbGVIUWlPaUpJWld4c2J5QjBhR1Z5WlNKOWZRPT0iLCJwIjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eSJ9a3La3wAAARwAAABL6mDuVws6ZXZlbnQtdHlwZQcABWNodW5rDTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29uDTptZXNzYWdlLXR5cGUHAAVldmVudHsiYnl0ZXMiOiJleUowZVhCbElqb2lZMjl1ZEdWdWRGOWliRzlqYTE5a1pXeDBZU0lzSW1sdVpHVjRJam93TENKa1pXeDBZU0k2ZXlKMGVYQmxJam9pZEdWNGRGOWtaV3gwWVNJc0luUmxlSFFpT2lJc0lHWnlhV1Z1WkNFaWZYMD0iLCJwIjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWjAxIn36V7YBAAAA0gAAAEt3GWtICzpldmVudC10eXBlBwAFY2h1bmsNOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJieXRlcyI6ImV5SjBlWEJsSWpvaVkyOXVkR1Z1ZEY5aWJHOWphMTl6ZEc5d0lpd2lhVzVrWlhnaU9qQjkiLCJwIjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUZHSElKS0xNTk9QUVJTVFVWIn2eiW8PAAAB/QAAAEv/1AA4CzpldmVudC10eXBlBwAFY2h1bmsNOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJieXRlcyI6ImV5SjBlWEJsSWpvaWJXVnpjMkZuWlY5a1pXeDBZU0lzSW1SbGJIUmhJanA3SW5OMGIzQmZjbVZoYzI5dUlqb2laVzVrWDNSMWNtNGlMQ0p6ZEc5d1gzTmxjWFZsYm1ObElqcHVkV3hzTENKemRHOXdYMlJsZEdGcGJITWlPbTUxYkd3c0ltTnZiblJoYVc1bGNpSTZiblZzYkgwc0luVnpZV2RsSWpwN0ltbHVjSFYwWDNSdmEyVnVjeUk2TWpnc0ltTmhZMmhsWDJOeVpXRjBhVzl1WDJsdWNIVjBYM1J2YTJWdWN5STZNQ3dpWTJGamFHVmZjbVZoWkY5cGJuQjFkRjkwYjJ0bGJuTWlPakFzSW05MWRIQjFkRjkwYjJ0bGJuTWlPakV3TENKdmRYUndkWFJmZEc5clpXNXpYMlJsZEdGcGJITWlPbnNpZEdocGJtdHBibWRmZEc5clpXNXpJam93ZlgxOSIsInAiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ekFCQ0RFRkdISUpLTE0iffNc02EAAAFZAAAAS3pzOW4LOmV2ZW50LXR5cGUHAAVjaHVuaw06Y29udGVudC10eXBlBwAQYXBwbGljYXRpb24vanNvbg06bWVzc2FnZS10eXBlBwAFZXZlbnR7ImJ5dGVzIjoiZXlKMGVYQmxJam9pYldWemMyRm5aVjl6ZEc5d0lpd2lZVzFoZW05dUxXSmxaSEp2WTJzdGFXNTJiMk5oZEdsdmJrMWxkSEpwWTNNaU9uc2lhVzV3ZFhSVWIydGxia052ZFc1MElqb3lPQ3dpYjNWMGNIVjBWRzlyWlc1RGIzVnVkQ0k2TVRBc0ltbHVkbTlqWVhScGIyNU1ZWFJsYm1ONUlqbzJNREFzSW1acGNuTjBRbmwwWlV4aGRHVnVZM2tpT2pVNE9YMTkiLCJwIjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUZHSEkiffLQWU8=",
+    "contentType": "application/vnd.amazon.eventstream",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000013",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

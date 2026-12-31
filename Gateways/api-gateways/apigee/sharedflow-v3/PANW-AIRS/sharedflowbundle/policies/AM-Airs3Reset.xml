@@ -14,6 +14,8 @@
   <AssignVariable><Name>private.airs3_token</Name><Value></Value></AssignVariable>
   <AssignVariable><Name>private.airs3_bearer</Name><Value></Value></AssignVariable>
   <AssignVariable><Name>airs3.kvmAuthMode</Name><Value></Value></AssignVariable>
+  <!-- v3.2: the config map's default endpoint, likewise from the map alone. -->
+  <AssignVariable><Name>airs3.kvmEndpoint</Name><Value></Value></AssignVariable>
   <AssignVariable><Name>airs3.authMode</Name><Value></Value></AssignVariable>
   <AssignVariable><Name>airs3.doneInit</Name><Value>false</Value></AssignVariable>
   <AssignVariable><Name>airs3.doneDetect</Name><Value>false</Value></AssignVariable>

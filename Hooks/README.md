@@ -65,7 +65,7 @@ Every agent ships its **real config directory** (`.cursor/`, `.claude/`, …) fo
 
 | Agent | Prompt | Response | Streaming | Pre-tool | Post-tool |
 |:--|:--:|:--:|:--:|:--:|:--:|
-| [Claude Code](ClaudeCode/) | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [Claude Code](ClaudeCode/) | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
 | [Codex](Codex/) | ✅ | ✅ | ❌ | ✅ | ✅ |
 | [Cursor](Cursor/) | ⚠️ | ❌ | ❌ | ✅ | ⚠️ |
 | [Cline](Cline/) | ✅ | ✅ | ❌ | ✅ | ✅ |
@@ -85,7 +85,8 @@ Coverage reflects what each agent's hook API **actually allows** — verified ag
 - **Cursor / Devin** — the client exposes no way to hard-block the model's *final answer*, and the prompt / post-tool hooks are advisory (scan + alert). The **pre-tool** gate is a real hard-block (✅).
 - **Gemini CLI** — the answer hook is advisory: blocking it triggers a model-retry loop, so **Response** is ⚠️.
 - **Grok Build** — the answer is scanned at `Stop`, after it is already on screen: a block ends the turn but cannot retract it, so **Response** is ⚠️. **Post-tool** is ⚠️ because only MCP tool output can be replaced for the model; built-in tool output is flagged, not withheld.
-- **Claude Code / Codex / Cline** — full hard-block at every checkpoint.
+- **Claude Code** — hard-block for prompts, tool calls and tool output. The answer is scanned at `Stop`, when it is already on screen: Claude Code writes a new answer, but the text stays, so **Response** is ⚠️. [One more entry](ClaudeCode/#hold-answers-back-on-the-screen-optional) scans an answer before it appears (**Streaming** ⚠️). [A failed tool call](ClaudeCode/#what-the-hooks-cant-see-or-stop) is scanned, but its text can't be replaced.
+- **Codex / Cline** — full hard-block at every checkpoint.
 
 Full detail is in each agent's README. Detection categories: <https://pan.dev/prisma-airs/api/airuntimesecurity/usecases/>
 </details>
@@ -93,6 +94,7 @@ Full detail is in each agent's README. Detection categories: <https://pan.dev/pr
 ## Runtimes
 
 Pick whichever you already have — all three reach the same **allow / block** decision (the nodejs engine adds DLP masking + multi-chunk scanning on top).
+For long texts, take **`nodejs/`**: it checks them in pieces of 20,000 characters, and Prisma AIRS finds more in pieces than in one long text.
 
 | Runtime | Requires | Best for |
 |:--|:--|:--|

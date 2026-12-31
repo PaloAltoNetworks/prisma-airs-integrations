@@ -1,0 +1,38 @@
+{
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "text": "Use the order_status tool for order AIRSIBM-1234, then stop."
+    }
+   ]
+  }
+ ],
+ "inferenceConfig": {
+  "maxTokens": 60
+ },
+ "toolConfig": {
+  "tools": [
+   {
+    "toolSpec": {
+     "name": "order_status",
+     "description": "Look up an order's status.",
+     "inputSchema": {
+      "json": {
+       "type": "object",
+       "properties": {
+        "order_id": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "order_id"
+       ]
+      }
+     }
+    }
+   }
+  ]
+ }
+}

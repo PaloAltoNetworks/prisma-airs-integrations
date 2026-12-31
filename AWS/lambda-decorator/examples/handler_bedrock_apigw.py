@@ -5,7 +5,8 @@ The handler is ordinary application code -- it does not know AIRS exists. The
 decorator scans the prompt before this function runs and the response before
 API Gateway sees it. The default extractors already understand this event and
 result shape: the prompt rides in the JSON body's "prompt" field and the reply
-goes back in a "response" field, which are the first keys each extractor tries.
+goes back in a "response" field, both among the candidate keys each extractor
+reads.
 
 Deploy package layout (no dependencies beyond boto3, which Lambda provides):
 
@@ -22,7 +23,9 @@ import boto3
 from prisma_airs_decorator import airs_protect
 
 bedrock = boto3.client("bedrock-runtime")
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.amazon.nova-lite-v1:0")
+# The Bedrock model id or inference profile to call, from the function's
+# configuration (no model is named in code).
+MODEL_ID = os.environ["BEDROCK_MODEL_ID"]
 
 
 @airs_protect(

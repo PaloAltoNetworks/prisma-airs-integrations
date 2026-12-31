@@ -1,7 +1,9 @@
 #!/bin/bash
-# Cursor beforeMCPExecution hook
+# Cursor preToolUse hook (also handles beforeMCPExecution if registered)
 # Scans MCP tool input via Prisma AIRS before execution (tool_event content type).
 # Can block the tool call when AIRS flags the input (e.g. prompt injection, malicious params).
+# Managed Cloud Agents do not fire beforeMCPExecution; MCP calls arrive via preToolUse
+# (tool_name "MCP:<tool>"). preToolUse fires for every tool, so non-MCP tools are allowed through.
 #
 # Cursor contract:
 #   stdin  → JSON { tool_name, tool_input, ... }
@@ -33,6 +35,14 @@ print_deny() {
         '{permission: "deny", user_message: $user_message, agent_message: $agent_message}' >&3
 }
 
+# --- Fail closed if jq is missing (otherwise tool_name parses as empty and is allowed) ---
+
+if ! command -v jq >/dev/null 2>&1; then
+    log "PRE-MCP: ERROR - jq not installed; blocking (fail-closed)"
+    printf '%s\n' '{"permission":"deny","user_message":"Prisma AIRS: jq is not installed - blocking MCP request (fail-closed)","agent_message":"Prisma AIRS hook could not run (jq missing)"}' >&3
+    exit 2
+fi
+
 # --- Read input ---
 
 INPUT_JSON=$(cat)
@@ -43,6 +53,16 @@ TOOL_NAME=$(printf '%s' "$INPUT_JSON" | jq -r '.tool_name // empty' 2>/dev/null)
 
 if [[ -z "$TOOL_NAME" ]]; then
     log "PRE-MCP: No tool_name in input; allowing through"
+    print_allow
+    exit 0
+fi
+
+# --- preToolUse fires for every tool; only MCP calls are scanned there ---
+# beforeMCPExecution is always scanned (it may send a bare tool name without the MCP: prefix).
+
+HOOK_EVENT=$(printf '%s' "$INPUT_JSON" | jq -r '.hook_event_name // empty' 2>/dev/null)
+
+if [[ "$HOOK_EVENT" == "preToolUse" && "$TOOL_NAME" != MCP:* ]]; then
     print_allow
     exit 0
 fi

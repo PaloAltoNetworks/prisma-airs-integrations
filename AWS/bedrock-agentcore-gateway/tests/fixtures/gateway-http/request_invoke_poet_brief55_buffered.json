@@ -1,0 +1,36 @@
+{
+ "scenario": "invoke_poet_brief55_buffered",
+ "route": "invoke",
+ "case": "poet_brief55_buffered",
+ "point": "REQUEST",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [],
+ "probe_action": "pass",
+ "event_bytes": 415,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/model/example-bedrock/global.globex.poet-brief-5-5/invoke",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJnbG9iZXhfdmVyc2lvbiI6ICJiZWRyb2NrLTIwMjMtMDUtMzEiLCAibWF4X3Rva2VucyI6IDY0LCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInVzZXIiLCAiY29udGVudCI6ICJTYXkgaGVsbG8gaW4gdGhyZWUgd29yZHMuIChub25jZSBkNDFkOTc2NykifV19"
+   },
+   "gatewayResponse": null
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000011",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

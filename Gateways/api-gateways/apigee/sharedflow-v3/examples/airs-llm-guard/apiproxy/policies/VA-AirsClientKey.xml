@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- v3.2: only callers with an API key of an app on this proxy's API product get in (deploy.sh creates the product, a
+     developer and an app, and saves the key). Without it the proxy would hand anyone the service account's access. -->
+<VerifyAPIKey continueOnError="false" enabled="true" name="VA-AirsClientKey">
+  <DisplayName>VA-AirsClientKey</DisplayName>
+  <APIKey ref="private.airsExample_clientKey"/>
+</VerifyAPIKey>

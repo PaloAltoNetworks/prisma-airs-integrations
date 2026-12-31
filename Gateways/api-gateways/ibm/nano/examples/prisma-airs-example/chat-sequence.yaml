@@ -1,0 +1,17 @@
+kind: FreeFlowPolicySequence
+apiVersion: api.ibm.com/v1
+metadata:
+  name: chat-sequence
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  main:
+    - $ref: my-ai-apis:prisma-airs-key:1.0
+    - $ref: my-ai-apis:prisma-airs-request-guard:1.0
+    - $ref: my-ai-apis:prisma-airs-stop:1.0
+    - $ref: my-ai-apis:chat-model:1.0
+    - $ref: my-ai-apis:prisma-airs-reply-guard:1.0

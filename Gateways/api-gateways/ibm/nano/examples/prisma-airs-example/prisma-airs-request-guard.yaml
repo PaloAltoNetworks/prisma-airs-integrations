@@ -1,0 +1,16 @@
+kind: Try
+apiVersion: api.ibm.com/v1
+metadata:
+  name: prisma-airs-request-guard
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  execute:
+    - $ref: my-ai-apis:prisma-airs-request:1.0
+  catch:
+    - execute:
+        - $ref: my-ai-apis:prisma-airs-backstop:1.0

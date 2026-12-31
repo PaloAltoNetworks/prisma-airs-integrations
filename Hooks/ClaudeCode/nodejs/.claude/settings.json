@@ -5,7 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/hooks.mjs --vendor claude --event UserPromptSubmit"
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event UserPromptSubmit",
+            "onFailure": "block"
           }
         ]
       }
@@ -16,7 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/hooks.mjs --vendor claude --event PreToolUse"
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PreToolUse",
+            "onFailure": "block"
           }
         ]
       }
@@ -27,7 +29,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/hooks.mjs --vendor claude --event PostToolUse"
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PostToolUse",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event PostToolUseFailure",
+            "onFailure": "block"
           }
         ]
       }
@@ -37,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/hooks.mjs --vendor claude --event Stop"
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.mjs\" --vendor claude --event Stop"
           }
         ]
       }

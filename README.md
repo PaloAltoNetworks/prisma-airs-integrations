@@ -22,7 +22,7 @@ This repository collects example configurations, sample code, and reference patt
 | [Anthropic (MCP)](./Anthropic/claude-code-mcp/) | AI Coding Assistant | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [Anthropic (Skill)](./Anthropic/claude-code-skill/) | AI Coding Assistant | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [OpenAI (Codex Hooks)](./OpenAI/codex-hooks/) | AI Coding Assistant | ✅ | ⚠️ | ❌ | ✅ | ✅ |
-| [Hooks: Claude Code](./Hooks/ClaudeCode/) | AI Coding Assistant | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [Hooks: Claude Code](./Hooks/ClaudeCode/) | AI Coding Assistant | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
 | [Hooks: Codex](./Hooks/Codex/) | AI Coding Assistant | ✅ | ✅ | ❌ | ✅ | ✅ |
 | [Hooks: Cursor](./Hooks/Cursor/) | AI Coding Assistant | ⚠️ | ❌ | ❌ | ✅ | ⚠️ |
 | [Hooks: Cline](./Hooks/Cline/) | AI Coding Assistant | ✅ | ✅ | ❌ | ✅ | ✅ |
@@ -30,8 +30,8 @@ This repository collects example configurations, sample code, and reference patt
 | [Hooks: Gemini CLI](./Hooks/GeminiCLI/) | AI Coding Assistant | ✅ | ⚠️ | ❌ | ✅ | ✅ |
 | [Hooks: Grok Build](./Hooks/GrokBuild/) | AI Coding Assistant | ✅ | ⚠️ | ❌ | ✅ | ⚠️ |
 | [Microsoft (Azure APIM)](./Microsoft/azure-apim/) | API Gateway | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Google (Apigee V1, legacy)](./Google/apigee/): superseded by [v3](./Gateways/api-gateways/apigee/sharedflow-v3/) | API Gateway | ✅ | ✅ | ❌ | ❌ | ❌ |
-| [Google (Apigee SharedFlow V2, legacy)](./Google/apigee/sharedflow/): superseded by [v3](./Gateways/api-gateways/apigee/sharedflow-v3/) | API Gateway | ✅ | ✅ | ❌ | ❌ | ❌ |
+| [Google (Apigee V1, legacy)](./Google/apigee/): superseded by [v3](./Gateways/api-gateways/apigee/sharedflow-v3/), frozen | API Gateway | ✅ | ✅ | ❌ | ❌ | ❌ |
+| [Google (Apigee SharedFlow V2, legacy)](./Google/apigee/sharedflow/): superseded by [v3](./Gateways/api-gateways/apigee/sharedflow-v3/), frozen | API Gateway | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [Google (Apigee SharedFlow v3)](./Gateways/api-gateways/apigee/sharedflow-v3/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [Kong (Custom Plugin v1)](./Kong/custom-plugin/) | API Gateway | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [Kong (Custom Plugin v2 — MCP + buffered SSE)](./Kong/custom-plugin-v2/) | API Gateway | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -39,14 +39,21 @@ This repository collects example configurations, sample code, and reference patt
 | [Kong (AI Gateway 2.x Policies)](./Kong/ai-gateway/) | API Gateway | ✅ | ✅ | ❌ | ⚠️ | ❌ |
 | [MuleSoft (AI Gateway Custom Policy — LLM + MCP)](./Gateways/ai-gateways/mulesoft/custom-policy/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [MuleSoft (API Gateway — plain API instances)](./Gateways/api-gateways/mulesoft/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
+| [KrakenD (Community Edition)](./Gateways/api-gateways/krakend/) | API Gateway | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [IBM (DataPower Gateway)](./Gateways/api-gateways/ibm/datapower/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| [IBM (API Connect on DataPower API Gateway)](./Gateways/api-gateways/ibm/api-connect/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
+| [IBM (DataPower Nano Gateway, tested offline only)](./Gateways/api-gateways/ibm/nano/) | API Gateway | ✅ | ✅ | ❌ | ✅ | ✅ |
+| [IBM (ContextForge MCP gateway)](./Gateways/api-gateways/ibm/contextforge/) | AI Gateway | ⚠️ | ⚠️ | ⚠️ | ✅ | ✅ |
+| [Databricks (Unity AI Gateway: Python Policy, App and AWS Adapters)](./Gateways/ai-gateways/databricks/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [LiteLLM](./LiteLLM/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ❌ |
 | [Bifrost](./Bifrost/) | AI Gateway | ✅ | ✅ | ⚠️ | ❌ | ❌ |
 | [n8n](./n8n/) | Workflow Automation | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [TrueFoundry](./TrueFoundry/) | AI Gateway | ✅ | ✅ | ⚠️ | ❌ | ❌ |
-| [AWS (Lambda Decorator)](./AWS/lambda-decorator/) | Serverless Compute | ✅ | ✅ | ❌ | ❌ | ❌ |
-| [AWS (Bedrock SDK Hooks — Python · Node.js · Java · Go)](./AWS/bedrock-sdk-hooks/) | AI SDK | ✅ | ✅ | ⚠️ | ❌ | ❌ |
+| [AWS (Lambda Decorator)](./AWS/lambda-decorator/) | Serverless Compute | ✅ | ✅ | ❌ | ⚠️ | ⚠️ |
+| [AWS (Bedrock SDK Hooks — Python · Node.js · Java · Go)](./AWS/bedrock-sdk-hooks/) | AI SDK | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |
 | [AWS (Bedrock AgentCore)](./AWS/bedrock-agentcore/) | Agent Runtime | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [AWS (Strands Agents)](./AWS/strands-agents/) | Agent Framework | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
+| [AWS (Bedrock AgentCore Gateway)](./AWS/bedrock-agentcore-gateway/) | AI Gateway | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [GitHub (Actions)](./GitHub/github-actions/) | CI/CD Pipeline | N/A | N/A | N/A | N/A | N/A |
 | [Jenkins (Pipeline)](./Jenkins/declarative-pipeline/) | CI/CD Pipeline | N/A | N/A | N/A | N/A | N/A |
 

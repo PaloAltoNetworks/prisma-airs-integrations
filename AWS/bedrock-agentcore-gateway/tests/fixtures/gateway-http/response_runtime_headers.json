@@ -1,0 +1,72 @@
+{
+ "scenario": "runtime_headers",
+ "route": "runtime",
+ "case": "headers",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders true (credential headers removed)), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [],
+ "batch": null,
+ "received_offset_s": 0.636,
+ "probe_action": "pass",
+ "event_bytes": 3517,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-agent/invocations",
+    "httpMethod": "POST",
+    "headers": {
+     "X-Amz-Date": "20261219T003743Z",
+     "x-amzn-tls-version": "TLSv1.3",
+     "x-amzn-vpce-config": "",
+     "User-Agent": "Python-urllib/3.13",
+     "X-Forwarded-Proto": "https",
+     "Host": "example-gw2-a1b2c3d4e5.gateway.bedrock-agentcore.us-east-1.amazonaws.com",
+     "x-amzn-vpc-id": "",
+     "Accept-Encoding": "identity",
+     "X-Probe-Header": "probe-1",
+     "x-amzn-vpce-policy-url": "",
+     "X-Forwarded-Port": "443",
+     "X-Amzn-Trace-Id": "Root=1-00000000-000000000000000000000021",
+     "x-amzn-tls-cipher-suite": "TLS_AES_128_GCM_SHA256",
+     "X-Forwarded-For": "192.0.2.10",
+     "X-Amzn-Bedrock-Agentcore-Runtime-Session-Id": "example-probe-session-0000000000000001",
+     "Content-Length": "44",
+     "x-amzn-vpce-id": "",
+     "Content-Type": "application/json",
+     "_removed_secret_headers": [
+      "SigV4 authorization header (SignedHeaders=content-type;host;x-amz-date;session-token-header;x-amzn-bedrock-agentcore-runtime-session-id;x-probe-header)",
+      "session token header"
+     ]
+    },
+    "body": "eyJwcm9tcHQiOiAiaGVsbG8gcnVudGltZSAobm9uY2UgZTA5ZDkwYjcpIn0="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000216",
+     "Date": "Sat, 19 Dec 2026 00:37:43 GMT",
+     "Content-Type": "application/json",
+     "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": "example-probe-session-0000000000000001"
+    },
+    "body": "eyJyZXNwb25zZSI6ICJIZWxsbyBmcm9tIHRoZSBwcm9iZSBhZ2VudC4gWW91IHNhaWQ6IGhlbGxvIHJ1bnRpbWUgKG5vbmNlIGUwOWQ5MGI3KSIsICJzdGF0dXMiOiAic3VjY2VzcyIsICJyZWNlaXZlZF9zaGEyNTYiOiAiN2QzYjBjODZmMTUyNjgzNDVjMGMxZmY2YTQwNzhiZjg3MzU3ZmMzMjU1ZTA1NDc4MzEyYmZiYTQ0MDZhZTMxOSIsICJyZWNlaXZlZF9oZWFkZXJzIjogWyJDb250ZW50LUxlbmd0aCIsICJDb250ZW50LVR5cGUiLCAiSG9zdCIsICJiYWdnYWdlIiwgIngtYW16bi1iZWRyb2NrLWFnZW50Y29yZS1ydW50aW1lLXNlc3Npb24taWQiLCAieC1hbXpuLXJlcXVlc3RpZCIsICJ4LWFtem4tdHJhY2UtaWQiXX0=",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000215",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

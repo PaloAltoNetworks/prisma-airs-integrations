@@ -32,7 +32,7 @@
         else if (AIRS3.str('target.copy.pathsuffix') !== 'false') { url = base.replace(/\/$/, '') + r.path; }   // Apigee would add the client's path
         else { url = base; }                                                 // the proxy's own complete URL, with no stream method in it
         // The query: target.url's own, then the client's (unless the proxy turned that off), never alt (the stream switch).
-        var noAlt = function (qs) { var out = [], ps = String(qs || '').split('&'); for (var a = 0; a < ps.length; a++) { if (ps[a] && !/^alt(=|$)/.test(ps[a])) { out.push(ps[a]); } } return out; };
+        var noAlt = AIRS3.noAlt;                                            // v3.2: alt, $alt and %24alt, whatever their value
         // Names are kept with a prefix, so none can meet an Object.prototype member such as constructor.
         var parts = noAlt(own), names = {};
         for (var i = 0; i < parts.length; i++) { names['=' + parts[i].split('=')[0]] = true; }

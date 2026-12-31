@@ -8,12 +8,13 @@
  *   Reply leg. Every message is scanned whole but its protocol members (a ping's empty result has nothing). An answer is
  *   a message with a result or an error; a method beside them changes nothing. A tools/call result is the tool event's
  *   output, a tools/list answer a tool event whose output is the bare tools array; what such an answer carries besides
- *   (an error, params, the list's other members but nextCursor and _meta) is a second scan, as text. Everything else is
- *   text, server requests and notifications included.
+ *   (an error, params, the list's other members but nextCursor and _meta) is a second scan, as text, and so is what reading
+ *   the escapes inside the list's texts adds (v3.2.1: JSON shown in a description). Everything else is text, server
+ *   requests and notifications included.
  *   Batches. Each member is its own scan, in order, on both legs; a reply is matched to its request member by id, as a
  *   JSON value, and the messages that answer no member are scanned together, as one text after the answers. Several
  *   scans come back as `scans`, which airs3-read.js puts into slots 1 to 8.
- *   Bytes. Strings are scanned as written. Only an image or audio block's data and a resource's blob are binary slots,
+ *   Bytes. Strings are scanned as written, their escapes read (airs3-read.js). Only an image or audio block's data and a resource's blob are binary slots,
  *   read against their mimeType; an icon's data-URI src is always left out, an icon link is scanned. Look-alikes
  *   elsewhere (a data URI in a text block, base64 in arguments, structuredContent, schemas, _meta) stay text.
  *   MCP text is never rewritten; refusals are written by airs3-respond.js.
@@ -92,9 +93,9 @@ AIRS3_FMT['mcp'] = (function () {
         if (output !== undefined) { te.output = output; }
         return te;
     }
-    // The text of a tools/call result: text blocks as written, then the rest of the result, slots judged (A19).
+    // The text of a tools/call result, in parts: text blocks as written, then the rest of the result, slots judged (A19).
     function resultText(r) {
-        if (!AIRS3.isObject(r)) { return asWritten(r); }
+        if (!AIRS3.isObject(r)) { return [asWritten(r)]; }
         var c = copy(r, 'body'), bits = [], blocks = AIRS3.isArray(c.content) ? c.content : [];
         for (var i = 0; i < blocks.length; i++) {
             if (AIRS3.isObject(blocks[i]) && blocks[i].type === 'text' && typeof blocks[i].text === 'string') {
@@ -108,7 +109,7 @@ AIRS3_FMT['mcp'] = (function () {
         var rest = {};                                                // a content that isn't a list stays in the rest
         for (var k in c) { if (own(c, k) && !(k === 'content' && AIRS3.isArray(c.content)) && !(k === 'isError' && typeof c[k] === 'boolean')) { AIRS3.put(rest, k, c[k]); } }
         if (AIRS3.keys(rest).length) { bits.push(JSON.stringify(rest)); }
-        return bits.join('\n');
+        return bits;
     }
 
     function requestOne(body, cx) {
@@ -158,11 +159,11 @@ AIRS3_FMT['mcp'] = (function () {
         if (body.error !== undefined && body.error !== null) { AIRS3.seg(out, asWritten(body.error), 'tool'); }   // a null adds no text
         if (empty(body.result)) { return { segments: out, unreadable: null }; }                  // a ping's {} has nothing
         if (method === 'tools/call' && AIRS3.isObject(reqBody.params)) {
-            var outText = resultText(body.result);
+            var bits = resultText(body.result);
             var input = reqBody.params.arguments === undefined ? '{}' : clientText(reqBody.params.arguments);
             var callSegs = [];
-            AIRS3.seg(callSegs, outText, 'tool');
-            var call = toolEvent(cx, reqBody.params.name, input, outText);
+            for (var b = 0; b < bits.length; b++) { AIRS3.seg(callSegs, bits[b], 'tool'); }   // v3.2.1: each part is read by itself
+            var call = toolEvent(cx, reqBody.params.name, input, bits.join('\n'));
             if (!out.length) { return { segments: callSegs, unreadable: null, toolEvent: call }; }
             // what the answer carries besides its result (an error, params): a second scan, as text (MuleSoft's rule)
             return { scans: [{ segments: callSegs, toolEvent: call }, { segments: out }], segments: [], unreadable: null };
@@ -180,6 +181,10 @@ AIRS3_FMT['mcp'] = (function () {
                 if (own(body.result, key) && key !== 'tools' && key !== 'nextCursor' && key !== '_meta') { AIRS3.put(more, key, body.result[key]); hasMore = true; }
             }
             if (hasMore) { AIRS3.seg(out, serverText(more), 'tool'); }          // with any error or params already in out
+            for (var side = 0; side < 2; side++) {                              // v3.2.1: and what reading the escapes inside adds
+                var added = AIRS3.asRead(side ? tout : tin, true).more;
+                if (added !== null) { out.push({ text: added, role: 'tool', at: null, maskable: false, added: true }); }
+            }
             if (!out.length) { return { segments: teSegs, unreadable: null, toolEvent: te }; }
             return { scans: [{ segments: teSegs, toolEvent: te }, { segments: out }], segments: [], unreadable: null };
         }

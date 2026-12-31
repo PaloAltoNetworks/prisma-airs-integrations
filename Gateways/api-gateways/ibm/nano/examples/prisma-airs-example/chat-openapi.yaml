@@ -1,0 +1,28 @@
+openapi: "3.0.3"
+info:
+  title: "Chat completions behind Prisma AIRS"
+  version: "1.0"
+  description: "An OpenAI-compatible chat completions API whose prompts and replies Prisma AIRS checks."
+  contact:
+    name: "API owner"
+servers:
+  - url: /openai/v1
+tags:
+  - name: chat
+    description: "Chat completions"
+paths:
+  /chat/completions:
+    post:
+      operationId: createChatCompletion
+      description: "Creates a chat completion; Prisma AIRS checks the prompt before the model and the reply after it."
+      tags:
+        - chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: "A chat completion, or a refusal in the same shape"

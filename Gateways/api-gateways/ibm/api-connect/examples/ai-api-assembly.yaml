@@ -1,0 +1,37 @@
+# The assembly of an AI API that API Connect's AI Gateway made (Develop > Add API > AI gateway), with Prisma AIRS added
+# around its model call. Keep the openai-invoke step exactly as the wizard wrote it (its reply in the message, the
+# default); add the two prisma-airs steps and the catch. The same works around azure-openai-invoke on paths that end in
+# /chat/completions or /responses. Not around watsonx-ai-invoke: the policy doesn't read watsonx.ai's text generation
+# API, and refuses it. Gemini is read on :generateContent paths only.
+# Measured on DataPower with an invoke to Bedrock's OpenAI-compatible endpoint standing in for openai-invoke (which comes
+# from API Connect's AI Gateway extension). Not run with openai-invoke itself.
+# Masking (applyDlpMasking) reaches the model only if openai-invoke reads the message the request step rewrote; that is
+# not documented, so keep masking off on AI APIs and let Prisma AIRS block.
+x-ibm-configuration:
+  assembly:
+    execute:
+      - prisma-airs:
+          version: 1.0.0
+          title: Prisma AIRS (request)
+          leg: request
+          apiKey: $(prisma-airs-api-key)
+      - openai-invoke:
+          version: 2.0.0
+          title: openai-invoke
+          # ... the wizard's own settings ...
+      - prisma-airs:
+          version: 1.0.0
+          title: Prisma AIRS (response)
+          leg: response
+          apiKey: $(prisma-airs-api-key)
+    catch:
+      - errors:
+          - PrismaAIRSBlock
+        execute:
+          - set-variable:
+              version: 2.0.0
+              title: blocked by Prisma AIRS
+              actions:
+                - set: prisma_airs_blocked
+                  value: 'true'
+                  type: string

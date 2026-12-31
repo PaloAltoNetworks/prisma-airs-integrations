@@ -1,0 +1,48 @@
+{
+ "scenario": "messages_brief55_plain_buffered",
+ "route": "messages",
+ "case": "brief55_plain_buffered",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [],
+ "batch": null,
+ "received_offset_s": 1.293,
+ "probe_action": "pass",
+ "event_bytes": 1346,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/messages",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svZ2xvYmFsLmdsb2JleC5wb2V0LWJyaWVmLTUtNSIsICJtYXhfdG9rZW5zIjogNjQsICJtZXNzYWdlcyI6IFt7InJvbGUiOiAidXNlciIsICJjb250ZW50IjogIlNheSBoZWxsbyBpbiB0aHJlZSB3b3Jkcy4gKG5vbmNlIDBhNTA4M2FjKSJ9XX0="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000002",
+     "Date": "Sat, 19 Dec 2026 00:21:14 GMT",
+     "Content-Type": "application/json"
+    },
+    "body": "eyJtb2RlbCI6InBvZXQtYnJpZWYtNS01IiwiaWQiOiJtc2dfYmRya19zbzcybXZ2bGxvMmZwbmZ3YzQ1dnJ0NmZubmF5NXl6cDQ2Z3R5ZGZ1aWt6bWdhaG9nejZxIiwidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6InRleHQiLCJ0ZXh0IjoiSGVsbG8gdGhlcmUsIGZyaWVuZCEifV0sImNvbnRhaW5lciI6bnVsbCwic3RvcF9yZWFzb24iOiJlbmRfdHVybiIsInN0b3Bfc2VxdWVuY2UiOm51bGwsInN0b3BfZGV0YWlscyI6bnVsbCwidXNhZ2UiOnsiaW5wdXRfdG9rZW5zIjoyOCwiY2FjaGVfY3JlYXRpb25faW5wdXRfdG9rZW5zIjowLCJjYWNoZV9yZWFkX2lucHV0X3Rva2VucyI6MCwiY2FjaGVfY3JlYXRpb24iOnsiZXBoZW1lcmFsXzVtX2lucHV0X3Rva2VucyI6MCwiZXBoZW1lcmFsXzFoX2lucHV0X3Rva2VucyI6MH0sIm91dHB1dF90b2tlbnMiOjEwLCJvdXRwdXRfdG9rZW5zX2RldGFpbHMiOnsidGhpbmtpbmdfdG9rZW5zIjowfSwic2VydmljZV90aWVyIjoic3RhbmRhcmQifX0=",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000001",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

@@ -27,7 +27,7 @@ It fails closed by default.
 | Scanning Phase | Supported | Description |
 |----------------|:---------:|-------------|
 | Prompt | ✅ | Every user turn of the request is scanned before it is forwarded, not only the newest, because the caller writes the whole history. Text inside non-text parts is read too: Anthropic documents and search results, inline files that hold text (a code file sent to Gemini, say), and the text a data URI carries. Images, audio and PDFs are not scanned; their URLs and names are. A blocked prompt never reaches the provider: Amazon Bedrock's own invocation count confirmed this (managed gateway). Scanned Message Roles extends the scan to system, assistant and tool messages. |
-| Response | ✅ | The reply is scanned, with the prompt as context, before it reaches the client (managed gateway). When `n > 1`, every choice is scanned, and so are the sources a Gemini reply cites: grounding, citations and URL context (Local Mode harness and unit tests). |
+| Response | ✅ | The reply is scanned, with the prompt as context, before it reaches the client (managed gateway). When `n > 1`, every choice is scanned, and so are the sources a Gemini reply cites: grounding, citations and URL context (Local Mode harness and unit tests). A model's reasoning is scanned as well, under each of the names chat servers give it (`reasoning_content`, `reasoning`, `reasoning_details`, `thinking_blocks`) and in a Responses reasoning item. So are a custom tool's input, an audio reply's transcript, and the parts of a chat reply's content list that are not text, as JSON without their bytes (unit tests). |
 | Streaming | ⚠️ | Streamed replies are scanned (managed gateway). The stream is held until the verdict, so the client receives it all at once rather than token by token. An MCP reply sent as an event stream is held and scanned the same way. An open MCP event stream (a GET) cannot be scanned before the client reads it, so it gets 405 unless Allow MCP Event Streams lets it through unscanned. |
 | Pre-tool call | ✅ | Tool calls in the model's reply are scanned, arguments included, before the reply reaches the agent that would run them (managed gateway: Bedrock and Azure Chat Completions; Responses and Gemini tool calls in the Local Mode harness). On an MCP server instance, `tools/call` arguments are scanned before the MCP server runs them and refused in-protocol with JSON-RPC error `-32001` (managed gateway); the other methods that carry caller text, such as `resources/read` and `prompts/get`, are scanned the same way (unit tests). See [MCP method coverage](#mcp-method-coverage). |
 | Post-tool call | ⚠️ | On an MCP server instance, tool results and tool catalogues are scanned before they reach the client: a `tools/call` result carrying a blocked payload was withheld (managed gateway). With Allow MCP Event Streams on, what a server sends on a GET event stream is not scanned (see [Know before you deploy](#know-before-you-deploy)). On a Model Proxy, tool results the agent sends back in its next request are scanned only when Scanned Message Roles includes `tool`, which is off by default (managed gateway). |
@@ -44,6 +44,8 @@ It fails closed by default.
 
 "Local Mode harness" is the test suite in this folder, described under [Validation](#validation). [docs/VERIFICATION.md](docs/VERIFICATION.md) lists each claim and where it was measured.
 
+JSON's escapes are read before a scan, so a word or a number never runs into the letter of the escape before it, and `\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it. A text that masked data can be written back into goes as it was sent, followed by the places around its escapes once more, read (unit tests).
+
 ### MCP method coverage
 
 Every MCP message is scanned for the caller-chosen or server-supplied text it carries, except protocol fields: `params._meta`, the parameters of `initialize` and of the control messages in the last row, and a `tools/list` result's `nextCursor` and `_meta`. `tools/call` and `tools/list` are sent to Prisma AIRS as tool events, which carry the server, the tool name and the arguments as structure. Prisma AIRS accepts tool events for those two methods only, so every other message's text is sent as a prompt, on both legs, because MCP text reaches a model as input.
@@ -51,7 +53,7 @@ Every MCP message is scanned for the caller-chosen or server-supplied text it ca
 | JSON-RPC method | Scanned as | Legs |
 |---|---|---|
 | `tools/call` | tool event: the arguments, then the arguments and the result (an `error` answer as a prompt) | request + reply |
-| `tools/list` | tool event: the tool catalogue | reply |
+| `tools/list` | tool event: the tool catalogue (JSON shown inside a description also as a prompt, its escapes read) | reply |
 | `initialize`, `resources/list`, `resources/templates/list`, `prompts/list`, `roots/list` | prompt | reply |
 | `resources/read`, `prompts/get`, `completion/complete` and every method this table does not name | prompt | request + reply |
 | A client's answer to a server's request (a `result` or `error` the client sends) | prompt | request |
@@ -67,7 +69,7 @@ Bytes are left out of a scan only where MCP defines them:
 - In an image or audio block's `data` and a resource's `blob`, a payload whose media type is text, or whose bytes are text, is scanned as that text (an SVG image as its markup). Anything else there is left out.
 - An icon's `src` is left out whatever it holds, because a client draws icons for people and never gives them to a model. An icon given as a link is scanned.
 
-Everything else the server sends is scanned as written, even a string that starts with `data:` or looks like base64, because that is how a model reads it. Such base64 counts toward Maximum Scanned Characters: a result that carries a large image as text (a data URI in a text block, a file in `structuredContent`) is refused once it passes the limit, while Block Content Over the Limit is on.
+Apart from JSON's escapes, which are read (see [Coverage](#coverage)), everything else the server sends is scanned as written, even a string that starts with `data:` or looks like base64, because that is how a model reads it. Such base64 counts toward Maximum Scanned Characters: a result that carries a large image as text (a data URI in a text block, a file in `structuredContent`) is refused once it passes the limit, while Block Content Over the Limit is on.
 
 In what the client sends, a data URI is scanned as the text it carries. A long base64 value is left out only when its bytes are not text and start with the signature of a known binary format: an image, audio, video, a PDF, an archive. Other base64 is scanned as written, so it counts toward the limit too (raw audio in tool arguments, say).
 
@@ -194,7 +196,7 @@ Through the API Manager API, the same apply is one call:
 curl -sS -X POST \
   "https://anypoint.mulesoft.com/apimanager/api/v1/organizations/YOUR_ORG_ID/environments/YOUR_ENV_ID/apis/YOUR_API_INSTANCE_ID/policies" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "content-type: application/json" \
-  -d '{"groupId":"YOUR_ORG_ID","assetId":"prisma-airs-guardrails","assetVersion":"1.0.0",
+  -d '{"groupId":"YOUR_ORG_ID","assetId":"prisma-airs-guardrails","assetVersion":"1.0.1",
        "configurationData":{"airsApiKey":"YOUR_API_KEY_HERE",
                             "airsEndpoint":"https://service.api.aisecurity.paloaltonetworks.com",
                             "profile":"YOUR_PROFILE_NAME",
@@ -207,6 +209,8 @@ curl -sS -X POST \
                               "allowOpenStreams":false}},
        "pointcutData":null}'
 ```
+
+`assetVersion` is the version of the definition in your Exchange; a release that does not change the definition leaves the earlier version there.
 
 Send every setting you rely on, Advanced Configuration included. A setting left out of `configurationData` runs at its default. On an MCP server instance, the console's **Edit configuration** form then showed such settings empty or unchecked: Scan Prompts and Scan Responses appeared off while both legs were scanned. Applying that form unchanged kept the defaults, because the console left the untouched settings out. Only an unchanged apply of that form was tested: before you change anything in it, tick Scan Prompts, Scan Responses and Block Content Over the Limit, and choose the three options.
 
@@ -237,9 +241,9 @@ Under **Advanced Configuration** (`advancedConfiguration`):
 | Circuit Breaker Threshold | `breakerFailures` | `0` (off) | Consecutive failures after which Prisma AIRS is not called for the cooldown. An open breaker does not let traffic through; When Prisma AIRS Is Unavailable still decides what happens. |
 | Circuit Breaker Cooldown (s) | `breakerCooldownS` | `30` | How long an open breaker waits. |
 | Scanned Message Roles | `scanMessageRoles` | `[user]` | Add `system` to close system-prompt injection, and `tool` to scan tool results. Every user turn is always scanned. |
-| Maximum Scanned Characters | `maxScanChars` | `100000` | The most characters sent in one scan. On a Model Proxy each leg is one scan, and a prompt counts every user turn. On an MCP server instance each message of a batch and each answer is its own scan, and a tool event counts its arguments and its result together. Prisma AIRS accepts up to 2 MB per scan. |
+| Maximum Scanned Characters | `maxScanChars` | `100000` | The most characters sent in one scan. A text counts as it was sent, without what reading its escapes adds. On a Model Proxy each leg is one scan, and a prompt counts every user turn. On an MCP server instance each message of a batch and each answer is its own scan, and a tool event counts its arguments and its result together. Prisma AIRS accepts up to 2 MB per scan; a text that passes that only once its escapes are read counts as over the limit. |
 | Block Content Over the Limit | `truncationFailClosed` | `true` | `false` scans part of it and logs it: the newest text of a prompt, the first part of a reply or of an MCP message. |
-| Apply DLP Masking | `applyDlpMasking` | `false` | The security profile decides what is sensitive and whether Prisma AIRS returns a masked copy: the tested profile, set to block sensitive data with masking, returned its block verdict together with a masked copy of the text. Prisma AIRS cannot change the traffic itself. This setting decides whether the gateway forwards that masked copy instead of blocking, for block verdicts that are only about sensitive data; off, they are blocked. In a prompt it goes back into every turn it came from, so data in an earlier turn reaches the model masked too. It needs each scanned piece to be a plain text field, and Prisma AIRS to keep the text's length, which it did in every test; otherwise, and on a streamed reply, such a verdict is a block (403). On MCP traffic it never applies. |
+| Apply DLP Masking | `applyDlpMasking` | `false` | The security profile decides what is sensitive and whether Prisma AIRS returns a masked copy: the tested profile, set to block sensitive data with masking, returned its block verdict together with a masked copy of the text. Prisma AIRS cannot change the traffic itself. This setting decides whether the gateway forwards that masked copy instead of blocking, for block verdicts that are only about sensitive data; off, they are blocked. In a prompt it goes back into every turn it came from, so data in an earlier turn reaches the model masked too. It needs each scanned piece to be a plain text field, and Prisma AIRS to keep the text's length, which it did in every test; otherwise, and on a streamed reply, such a verdict is a block (403). So is one about data that shows only where an escape was read, because the field has no place for that mask, and one about data in a chat model's reasoning or an audio reply's transcript, which are never rewritten; a text beside these two is masked all the same. On MCP traffic it never applies. |
 | Application Name Suffix | `appNameSuffix` | | `HR-Chatbot` makes `app_name` `MuleSoft-HR-Chatbot`. |
 | User Header / User Claim | `userHeader` / `userClaim` | | The end user, sent as `app_user`. A claim is read from a token that a JWT validation policy has already verified, and it takes precedence over the header. |
 | Session Header / Session Claim | `sessionHeader` / `sessionClaim` | `x-session-id` / | The conversation, sent as `session_id`. The header takes precedence over the claim; on MCP traffic, `Mcp-Session-Id` comes before both. |
@@ -252,7 +256,7 @@ Under **Advanced Configuration** (`advancedConfiguration`):
 
 ### Upgrading
 
-A new version is picked up only when you remove the policy and apply it again, and that includes a new implementation of the same version. Editing the applied policy keeps the old implementation.
+A new version is picked up only when you remove the policy and apply it again, and that includes a new implementation of the same version. Editing the applied policy keeps the old implementation. Version 1.0.1 changes the implementation only: the definition and the settings are those of 1.0.0.
 
 Apply again straight after removing, with a complete configuration. On the managed gateway:
 
@@ -269,7 +273,7 @@ make unit
 make itest
 ```
 
-- **`make unit`** runs 247 unit tests on the scanning logic in `core/`, a plain Rust crate with no gateway dependency. They cover format detection, prompt and reply extraction for every format, stream reassembly, MCP message classification and what each leg scans, how data URIs, base64, providers' inline files and MCP's binary slots are read, the AIRS request and verdict contract (tool events included), the decision table, error bodies, the breaker and the cache. The reply fixtures were recorded from the live providers and from Prisma AIRS.
+- **`make unit`** runs 300 unit tests on the scanning logic in `core/`, a plain Rust crate with no gateway dependency. They cover format detection, prompt and reply extraction for every format, stream reassembly, MCP message classification and what each leg scans, how data URIs, base64, providers' inline files and MCP's binary slots are read, how JSON's escapes are read, the AIRS request and verdict contract (tool events included), the decision table, error bodies, the breaker and the cache. The reply fixtures were recorded from the live providers and from Prisma AIRS.
 - **`make itest`** runs the Local Mode harness: 80 cases against Omni Gateway 1.12.12 in Docker. The gateway is set up with a TLS mock of Prisma AIRS and a mock upstream that replays the recorded replies and plays an MCP server. The harness needs Docker on Linux x86. The cases cover:
   - blocks on both legs in every format, streamed and not;
   - fail-closed behavior and every preset;

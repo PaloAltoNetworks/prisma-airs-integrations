@@ -76,7 +76,8 @@ impl ToolMethod {
     }
 }
 
-/// An MCP tool event. `input` and `output` are JSON text; a `tools/list` output is the bare array of tools.
+/// An MCP tool event. `input` and `output` are JSON text; a `tools/list` output is the bare array of tools, and a
+/// `tools/call`'s JSON may be followed, on a new line, by what reading the escapes inside its texts adds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolEvent {
     pub method: ToolMethod,

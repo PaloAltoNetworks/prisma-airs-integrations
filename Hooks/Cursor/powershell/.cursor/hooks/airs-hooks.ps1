@@ -118,7 +118,7 @@ if (-not $RawEvent -and $Vendor -eq 'grok') { $RawEvent = [string](Field $In 'ho
 $IEvent = switch ($Vendor) {
   # grok sends BOTH shapes: hook_event_name "PreToolUse" and hookEventName "pre_tool_use".
   'grok' { switch ($RawEvent) { {$_ -in @('UserPromptSubmit','user_prompt_submit')}{'UserPromptSubmit'} {$_ -in @('PreToolUse','pre_tool_use')}{'PreToolUse'} {$_ -in @('PostToolUse','post_tool_use')}{'PostToolUse'} 'Stop'{'Stop'} default{''} } }
-  'cursor' { switch ($RawEvent) { 'beforeSubmitPrompt'{'UserPromptSubmit'} 'beforeShellExecution'{'PreToolUse'} 'beforeMCPExecution'{'PreToolUse'} 'postToolUse'{'PostToolUse'} 'afterAgentResponse'{'Stop'} default{''} } }
+  'cursor' { switch ($RawEvent) { 'beforeSubmitPrompt'{'UserPromptSubmit'} 'beforeShellExecution'{'PreToolUse'} 'beforeMCPExecution'{'PreToolUse'} 'preToolUse'{'PreToolUse'} 'postToolUse'{'PostToolUse'} 'afterAgentResponse'{'Stop'} default{''} } }
   'cline' { switch ($RawEvent) { 'UserPromptSubmit'{'UserPromptSubmit'} 'PreToolUse'{'PreToolUse'} 'PostToolUse'{'PostToolUse'} 'TaskComplete'{'Stop'} default{''} } }
   { $_ -in @('antigravity','gemini') } { switch ($RawEvent) { {$_ -in @('BeforeAgent','UserPromptSubmit','PreInvocation')}{'UserPromptSubmit'} {$_ -in @('BeforeTool','PreToolUse')}{'PreToolUse'} {$_ -in @('AfterTool','PostToolUse')}{'PostToolUse'} {$_ -in @('AfterAgent','Stop','SubagentStop','PostInvocation')}{'Stop'} default{''} } }
   default { switch ($RawEvent) { 'UserPromptSubmit'{'UserPromptSubmit'} 'PreToolUse'{'PreToolUse'} 'PostToolUse'{'PostToolUse'} {$_ -in @('Stop','SubagentStop')}{'Stop'} default{''} } }
@@ -287,6 +287,13 @@ if ($Raw.Trim().Length -gt 0 -and ($Raw.Trim()[0] -eq '[' -or -not ($In -is [Sys
 }
 
 if (-not $IEvent) { Dbg "unhandled event '$RawEvent' for vendor '$Vendor'"; Render 'allow' '' }
+
+# Cursor preToolUse fires for every tool. Built-in tools have their own hooks, so only MCP calls
+# (tool_name "MCP:...") are scanned here. This covers MCP in managed Cloud Agents, where
+# beforeMCPExecution does not fire.
+if ($Vendor -eq 'cursor' -and $RawEvent -eq 'preToolUse' -and -not ([string](Field $In 'tool_name')).StartsWith('MCP:')) {
+  Dbg "preToolUse: non-MCP tool, not scanned"; Render 'allow' ''
+}
 
 # ---- helpers ----------------------------------------------------------------
 # For a non-string value, collect all strings/keys recursively (depth-gated via $script:OverDepth)

@@ -15,10 +15,14 @@ in the AgentCore logs. A block raises PrismaAirsBlocked, which the entrypoint
 turns into a safe refusal instead of letting the loop continue.
 
 Deploy: this file plus prisma_airs_agentcore.py. Requires boto3 (for Bedrock)
-and bedrock-agentcore (the runtime); the guard itself needs neither.
+and bedrock-agentcore (the runtime); the guard itself needs neither. Set
+BEDROCK_MODEL_ID in the runtime's environment. Keep the AIRS key out of it:
+store the key in AWS Secrets Manager and set PRISMA_AIRS_API_KEY_SECRET_ARN, or
+use AgentCore Identity (see the README, "Storing the key").
 """
 
 import os
+import threading
 
 import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
@@ -26,17 +30,35 @@ from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from prisma_airs_agentcore import PrismaAirsGuard, PrismaAirsBlocked
 
 app = BedrockAgentCoreApp()
-bedrock = boto3.client("bedrock-runtime")
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.amazon.nova-lite-v1:0")
+# The Bedrock model id or inference profile to call, from the runtime's
+# configuration (no model is named in code).
+MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "")
 
+# The guard holds no AWS client, so it can live at module scope.
 guard = PrismaAirsGuard(
     app_name="support-agent",
-    ai_model=MODEL_ID,
+    ai_model=MODEL_ID or None,
     # agent_arn is optional: on AgentCore the guard derives it from the runtime's
     # OTEL resource attributes automatically. Pass one here only to override, e.g.
     # off-runtime, or set AGENT_ARN in your deployment config.
     agent_arn=os.environ.get("AGENT_ARN"),
 )
+
+_key_lock = threading.Lock()
+
+
+def load_airs_key(session):
+    """Put the AIRS key into the environment the guard reads, once per process, from
+    Secrets Manager. Runs inside the entrypoint: on AgentCore Runtime an AWS client
+    created at import time lacks the session context, so every client here is
+    created per request."""
+    arn = os.environ.get("PRISMA_AIRS_API_KEY_SECRET_ARN")
+    if not arn or os.environ.get("PRISMA_AIRS_API_KEY"):
+        return
+    with _key_lock:
+        if not os.environ.get("PRISMA_AIRS_API_KEY"):
+            secret = session.client("secretsmanager").get_secret_value(SecretId=arn)
+            os.environ["PRISMA_AIRS_API_KEY"] = secret["SecretString"]
 
 
 # A tool whose input and output are both scanned automatically. The after-tool
@@ -65,6 +87,13 @@ TOOL_SPEC = {
 @app.entrypoint
 def handler(payload):
     user_text = (payload or {}).get("prompt", "")
+    if not MODEL_ID:
+        return {"reply": "Set BEDROCK_MODEL_ID in the runtime's environment."}
+
+    # AWS clients are created per request (see load_airs_key).
+    session = boto3.Session()
+    bedrock = session.client("bedrock-runtime")
+    load_airs_key(session)
 
     try:
         # ---- before-model -------------------------------------------------

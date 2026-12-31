@@ -1,0 +1,37 @@
+{
+  "$schema": "https://www.krakend.io/schema/v3.0/krakend.json",
+  "version": 4,
+  "name": "Prisma AIRS for KrakenD (example)",
+  "port": {{ .service.port }},
+  "listen_ip": {{ .service.listen_ip | toJson }},
+  "timeout": "60s",
+  "dialer_timeout": "3s",
+  "extra_config": {
+    "router": { "return_error_msg": true },
+    "telemetry/logging": { "level": "INFO", "stdout": true }
+  },
+  "endpoints": [
+    {
+      "endpoint": "/v1/chat/completions",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "60s",
+      "input_headers": ["Authorization", "Content-Type", "X-User-Id", "X-Request-Id", "X-Session-Id"],
+      "backend": [
+        { "host": [{{ .backend.host | toJson }}], "url_pattern": {{ .backend.chat_path | toJson }}, "encoding": "no-op", "method": "POST" }
+      ],
+      "extra_config": {
+        {{ template "prisma_airs_guard.tmpl" . }}
+      }
+    },
+    {
+      "endpoint": "/v1/models",
+      "method": "GET",
+      "output_encoding": "no-op",
+      "input_headers": ["Authorization"],
+      "backend": [
+        { "host": [{{ .backend.host | toJson }}], "url_pattern": {{ .backend.models_path | toJson }}, "encoding": "no-op", "method": "GET" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+ "scenario": "mcp_http_block_b64",
+ "route": "mcp_http",
+ "case": "block_b64",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "markers": [
+  "PROBE-BLOCK-B64"
+ ],
+ "batch": null,
+ "received_offset_s": 0.455,
+ "probe_action": "pass",
+ "event_bytes": 723,
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-mcphttp/mcp",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJqc29ucnBjIjogIjIuMCIsICJpZCI6IDMsICJtZXRob2QiOiAidG9vbHMvY2FsbCIsICJwYXJhbXMiOiB7Im5hbWUiOiAicmVwb3J0IiwgImFyZ3VtZW50cyI6IHsib3JkZXIiOiA3LCAibm90ZSI6ICJvcmRlciByZXBvcnQgUFJPQkUtQkxPQ0stQjY0IChub25jZSA5NzZhY2I0YSkifX19"
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {},
+    "body": "eyJqc29ucnBjIjogIjIuMCIsICJpZCI6IDMsICJlcnJvciI6IHsiY29kZSI6IC0zMDQwMywgIm1lc3NhZ2UiOiAiQmxvY2tlZCBieSB0aGUgcHJvYmUgaW50ZXJjZXB0b3IgKFBST0JFLUJMT0NLLUI2NCkuIFJlZmVyZW5jZTogMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDM3In19",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000037",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "interceptor_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

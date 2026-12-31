@@ -11,6 +11,7 @@
     <Response/>
   </PreFlow>
   <HTTPTargetConnection>
+    <SSLInfo><Enabled>true</Enabled><Enforce>true</Enforce></SSLInfo>
     <URL>https://mcp.example.com</URL>
     <Properties>
       <Property name="io.timeout.millis">120000</Property>

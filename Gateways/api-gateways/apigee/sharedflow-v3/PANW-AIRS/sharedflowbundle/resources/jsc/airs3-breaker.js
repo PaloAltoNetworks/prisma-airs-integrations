@@ -9,8 +9,8 @@
  *   of the leg's calls are not counted (MuleSoft wouldn't have made them).
  * It is read once per leg (MuleSoft reads it before every call), so the leg that meets an outage still makes its calls, and
  * legs running at once may count from the same state, so its counts are approximate. A 400 or 413 (Prisma AIRS refusing the
- * content) resets the count, where MuleSoft counts it as a failure: one client's content would otherwise open the breaker for
- * every proxy on the tenant.
+ * content, or v3.2's 400 for the scan request's own fields) resets the count, where MuleSoft counts it as a failure: one
+ * client's request would otherwise open the breaker for every proxy on the tenant.
  */
 (function () {
     var op = String(properties.op), now = new Date().getTime(), raw = AIRS3.get('breakerState');
@@ -39,7 +39,8 @@
     for (var k = 1; k <= n && !opened; k++) {
         if (AIRS3.cacheHit(k)) { continue; }                                    // no call was made
         if (AIRS3.get('retry' + k) === 'true') { failed(); if (opened) { break; } }
-        if (AIRS3.judge(k).outcome === 'failure') { failed(); } else { f = 0; until = 0; trial = false; }
+        var j = AIRS3.judge(k);
+        if (j.outcome === 'failure' && j.status !== 400) { failed(); } else { f = 0; until = 0; trial = false; }   // no 400 counts
     }
     var after = JSON.stringify({ failures: f, openUntil: until });
     if (after === before) { return; }

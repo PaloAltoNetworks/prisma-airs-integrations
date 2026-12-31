@@ -1,0 +1,18 @@
+{
+ "http_status": 400,
+ "request_content": {
+  "tool_event": {
+   "metadata": {
+    "ecosystem": "mcp",
+    "method": "resources/read",
+    "server_name": "example-tools",
+    "tool_invoked": "a"
+   },
+   "input": "{\"uri\": \"file:///a\"}",
+   "output": "text"
+  }
+ },
+ "answer": {
+  "_error": "{\"error\":{\"message\":\"\\\"failed to parse scan content: unsupported method: [resources/read]\\\"\\n\"}}"
+ }
+}

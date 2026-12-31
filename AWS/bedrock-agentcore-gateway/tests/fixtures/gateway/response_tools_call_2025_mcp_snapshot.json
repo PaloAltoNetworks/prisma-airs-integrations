@@ -1,0 +1,64 @@
+{
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "mcp": {
+   "gatewayRequest": {
+    "path": "/mcp",
+    "httpMethod": "POST",
+    "headers": {},
+    "body": {
+     "id": 12,
+     "jsonrpc": "2.0",
+     "method": "tools/call",
+     "params": {
+      "name": "example-mcp___snapshot",
+      "arguments": {}
+     }
+    },
+    "context": {
+     "identity": {
+      "awsPrincipalArn": "arn:aws:iam::111122223333:role/example-agent-role"
+     }
+    }
+   },
+   "gatewayResponse": {
+    "path": "/mcp",
+    "httpMethod": "POST",
+    "headers": {},
+    "body": {
+     "jsonrpc": "2.0",
+     "id": 12,
+     "result": {
+      "content": [
+       {
+        "type": "image",
+        "data": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "mimeType": "image/png"
+       },
+       {
+        "type": "text",
+        "text": "Dashboard at 10:00."
+       }
+      ],
+      "isError": false
+     }
+    },
+    "statusCode": 200,
+    "isStreamingResponse": false
+   },
+   "rawGatewayRequest": {
+    "body": "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"example-mcp___snapshot\",\"arguments\":{}},\"id\":12}"
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/example-gw-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "111122223333",
+   "REQUEST_ID": "10000000-0000-4000-8000-000000000024",
+   "SOURCE_IP": "203.0.113.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

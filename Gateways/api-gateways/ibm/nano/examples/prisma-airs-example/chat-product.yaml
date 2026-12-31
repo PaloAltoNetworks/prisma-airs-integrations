@@ -1,0 +1,15 @@
+kind: Product
+apiVersion: api.ibm.com/v1
+metadata:
+  name: chat-product
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  apis:
+    - $ref: my-ai-apis:chat-api:1.0
+  plans:
+    - $ref: my-ai-apis:chat-plan:1.0

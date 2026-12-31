@@ -1,0 +1,14 @@
+kind: If
+apiVersion: api.ibm.com/v1
+metadata:
+  name: prisma-airs-stop
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  condition: "$header('response', 'x-airs-blocked') = 'true'"
+  execute:
+    - $ref: my-ai-apis:prisma-airs-return:1.0

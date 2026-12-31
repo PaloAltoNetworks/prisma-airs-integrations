@@ -3,6 +3,8 @@
  *   - Only HTTP 200 with a JSON object whose action is exactly allow or block is a verdict.
  *   - An allow that reports an error or a time-out is a scanner failure (A15).
  *   - 400 or 413: Prisma AIRS refused the content, so it counts as content that can't be inspected (a design choice).
+ *     v3.2: a 400 that names a field of the scan request itself is a scanner failure that neither failOpen nor onScanError
+ *     passes (AIRS3.judge's own flag).
  *   - Any other status, or no status at all (a time-out or a refused connection: L5 and L10), is a scanner failure.
  * Failures follow failOpen; content that can't be inspected follows onScanError. A mask is applied only where it can be
  * written back exactly; anywhere else it becomes a block. The rules are AIRS3.decide's (airs3-lib.js), which the early stop

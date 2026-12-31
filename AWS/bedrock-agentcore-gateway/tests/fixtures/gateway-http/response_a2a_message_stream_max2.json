@@ -1,0 +1,105 @@
+{
+ "scenario": "a2a_message_stream_max2",
+ "route": "a2a",
+ "case": "message_stream_max2",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, STREAM, maxEventsPerInvocation 2), scrubbed; tests read 'event'; only the first STREAM batch is kept; provider and model names replaced by placeholders",
+ "markers": [],
+ "mode": "STREAM",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-a2a",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJqc29ucnBjIjogIjIuMCIsICJpZCI6ICJyZXEtNGJmOTZlIiwgIm1ldGhvZCI6ICJtZXNzYWdlL3N0cmVhbSIsICJwYXJhbXMiOiB7Im1lc3NhZ2UiOiB7InJvbGUiOiAidXNlciIsICJraW5kIjogIm1lc3NhZ2UiLCAibWVzc2FnZUlkIjogIm1zZy1wcm9iZS1yZXEtNGJmOTZlIiwgInBhcnRzIjogW3sia2luZCI6ICJ0ZXh0IiwgInRleHQiOiAiaGVsbG8gYWdlbnQgKG5vbmNlIDYwOGZjMzE3KSJ9XX19fQ=="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000248",
+     "cache-control": "no-cache",
+     "Date": "Sat, 19 Dec 2026 00:39:22 GMT",
+     "X-Amzn-Trace-Id": "Root=1-00000000-000000000000000000000028;Parent=0a73389396699853;Sampled=0;Lineage=1:6dbd3d62:0",
+     "Content-Type": "text/event-stream"
+    },
+    "body": null,
+    "contentType": "text/event-stream",
+    "isStreamingResponse": true,
+    "events": [
+     {
+      "data": {
+       "jsonrpc": "2.0",
+       "id": "req-4bf96e",
+       "result": {
+        "kind": "task",
+        "id": "task-65aa1e24ccb7",
+        "contextId": "ctx-67680fbc1103",
+        "status": {
+         "state": "submitted",
+         "timestamp": "2026-12-19T00:39:22.000Z"
+        },
+        "history": [
+         {
+          "role": "user",
+          "kind": "message",
+          "messageId": "msg-probe-req-4bf96e",
+          "parts": [
+           {
+            "kind": "text",
+            "text": "hello agent (nonce 608fc317)"
+           }
+          ]
+         }
+        ],
+        "metadata": {
+         "received_sha256": "bd1b44aaf3e7fb1a2470c72585e5035f06a3f88558b363e61305ebd31eb127dd"
+        }
+       }
+      }
+     },
+     {
+      "data": {
+       "jsonrpc": "2.0",
+       "id": "req-4bf96e",
+       "result": {
+        "kind": "status-update",
+        "taskId": "task-65aa1e24ccb7",
+        "contextId": "ctx-67680fbc1103",
+        "final": false,
+        "status": {
+         "state": "working",
+         "timestamp": "2026-12-19T00:39:22.000Z",
+         "message": {
+          "kind": "message",
+          "role": "agent",
+          "messageId": "00000000-0000-4000-8000-000000000249",
+          "parts": [
+           {
+            "kind": "text",
+            "text": "Working on it."
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ "request_id_constant": true,
+ "containers": 1,
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000247",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

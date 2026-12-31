@@ -6,7 +6,8 @@
 //!
 //! - A `tools/call` answer is a tool event: the request's arguments as input, the result as output.
 //! - A `tools/list` answer is a tool event whose output is the bare array of tools (the shape AIRS accepts); any other
-//!   member of its result except `nextCursor` and `_meta` is scanned as text.
+//!   member of its result except `nextCursor` and `_meta` is scanned as text. So is what reading the escapes of JSON
+//!   inside a description adds.
 //! - Every other answer, every error, and every message that answers no member are scanned as text.
 
 use serde_json::{json, Map, Value};
@@ -15,7 +16,8 @@ use super::{
     entry_text, json_text, text_scan, text_values, tool_or_text, Kind, LegScan, Member, Place, Request, Scan, Sender,
 };
 use crate::airs::{ToolEvent, ToolMethod};
-use crate::extract::ExtractError;
+use crate::escapes;
+use crate::extract::{fitting, ExtractError, Extracted, Keep, Slot};
 use crate::sse;
 
 /// The JSON-RPC messages of a reply body: its JSON value, or each event's data on an event stream; a batch array is
@@ -105,7 +107,14 @@ fn answer(member: &Member, message: &Value, server_name: &str, max_chars: usize)
                 input: json_text(&input, Place::Body, Sender::Client),
                 output: json_text(tools, Place::Definitions, Sender::Server),
             };
-            out.push(scan(tool_or_text(event, &[(tools, Place::Definitions, Sender::Server)], max_chars)));
+            let (_, added) = escapes::read(&event.output, true);
+            let list = tool_or_text(event, &[(tools, Place::Definitions, Sender::Server)], max_chars);
+            let added = added.filter(|_| matches!(list, Scan::Tool(_)));
+            out.push(scan(list));
+            if let Some(added) = added {
+                let (text, truncated) = fitting(added, 0, Keep::First);
+                out.push(scan(Scan::Text(Extracted { text, truncated, slot: Slot::Multi })));
+            }
             let mut rest = outside(&obj, &["result"]);
             result
                 .iter()

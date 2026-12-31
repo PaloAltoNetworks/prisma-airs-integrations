@@ -1,0 +1,5 @@
+{
+  "port": 8080,
+  "listen_ip": "127.0.0.1",
+  "lua_dir": "prisma_airs"
+}

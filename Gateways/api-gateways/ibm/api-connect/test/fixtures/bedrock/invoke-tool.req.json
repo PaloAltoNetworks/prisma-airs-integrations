@@ -1,0 +1,27 @@
+{
+ "anthropic_version": "bedrock-2023-05-31",
+ "max_tokens": 60,
+ "messages": [
+  {
+   "role": "user",
+   "content": "Use the order_status tool for order AIRSIBM-1234, then stop."
+  }
+ ],
+ "tools": [
+  {
+   "name": "order_status",
+   "description": "Look up an order's status.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "order_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "order_id"
+    ]
+   }
+  }
+ ]
+}

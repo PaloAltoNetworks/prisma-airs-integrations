@@ -26,7 +26,7 @@
         return done('refuse');
     }
 
-    var apiFormat = (AIRS3.get('hook') === 'true' ? AIRS3.get('hookApiFormat') : AIRS3.str('apiFormat')).replace(/^\s+|\s+$/g, '').toLowerCase();   // a hook's: airs_hook's alone
+    var apiFormat = (AIRS3.get('hook') === 'true' ? AIRS3.get('hookApiFormat') : AIRS3.str('apiFormat')).trim().toLowerCase();   // a hook's: airs_hook's alone
     var FORMATS = ['openai-chat', 'openai-responses', 'anthropic', 'gemini', 'mcp'];
     var badApiFormat = apiFormat !== '' && FORMATS.indexOf(apiFormat) < 0;
     if (badApiFormat) { apiFormat = ''; }                                         // refused below, once the format is known
@@ -72,7 +72,7 @@
 
     // ---- the format, from the request (both legs read it: the request message is still there on the reply leg)
     // A stored reply is found with or without a trailing slash.
-    var byPath = formatByPath(path), stored = reqRaw === '' ? storedByPath(path.replace(/\/+$/, '')) : null, format;
+    var byPath = formatByPath(path), stored = reqRaw === '' ? storedByPath(AIRS3.trimEnd(path, '/')) : null, format;
     if (reqBody !== undefined && (isMessage(reqBody) || isBatch(reqBody))) { format = 'mcp'; }
     else if (byPath === 'unknown' && stored) { format = stored; }
     else { format = byPath || stored || apiFormat || (oversize && mcpPath ? 'mcp' : 'unknown'); }
@@ -100,11 +100,13 @@
 
     // ---- the stream kind: on the request leg, how this call streams (so it can be turned off on the way to the model,
     // L1); on the reply leg, whether the client reads a JSON array (Gemini without alt=sse).
-    var sseQuery = /(^|&)alt=sse(&|$)/.test(query);
+    // v3.2: alt or $alt (also %24alt), its value sse in any case or encoding (AIRS3.wantsSse); a body's stream flag read as a
+    // lenient server reads it (AIRS3.wantsStream), so no spelling the model reads as a stream passes as none.
+    var sseQuery = AIRS3.wantsSse(query);
     if (leg === 'request') {
         var kind = 'none';
-        if (AIRS3.isObject(reqBody) ? reqBody.stream === true
-                                    : (oversize && /"stream"\s*:\s*true/.test(reqRaw.slice(0, 65536) + reqRaw.slice(-65536)))) { kind = 'body'; }
+        if (AIRS3.isObject(reqBody) ? AIRS3.wantsStream(reqBody)
+                                    : (oversize && /"stream"\s*:\s*(true|1|"(?!\s*(?:(?:false|0|no|off|f|n)\s*)?")[^"]*")/i.test(reqRaw.slice(0, 65536) + reqRaw.slice(-65536)))) { kind = 'body'; }
         if (/:streamGenerateContent$/.test(path)) { kind = sseQuery ? 'gemini-sse' : 'gemini-array'; }
         if (/:streamRawPredict$/.test(path)) { kind = 'rawpredict'; }
         AIRS3.set('stream', kind);
@@ -145,7 +147,7 @@
             // A body the flow can't see is not a request with no body: refused when the endpoint takes a body
             // (a trailing slash doesn't change that) or the headers say one was sent.
             var takesBody = verb === 'POST' || verb === 'PUT' || verb === 'PATCH';
-            var named = formatByPath(path.replace(/\/+$/, ''));
+            var named = formatByPath(AIRS3.trimEnd(path, '/'));
             if (takesBody && !stored && named !== 'count-tokens' && (declared || (named !== null && named !== 'unknown') || apiFormat !== '' || mcpPath)) {
                 mcpShape();
                 return gap('Prisma AIRS could not inspect this request (its body could not be read), so it was not forwarded.', false);

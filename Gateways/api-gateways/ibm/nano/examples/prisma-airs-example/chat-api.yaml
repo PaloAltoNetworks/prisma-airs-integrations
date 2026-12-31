@@ -1,0 +1,15 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: chat-api
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  api-spec:
+    $path: chat-openapi.yaml
+  policy-sequence:
+    - $ref: my-ai-apis:chat-sequence:1.0

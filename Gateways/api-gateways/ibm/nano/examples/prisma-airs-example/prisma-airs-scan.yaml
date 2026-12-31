@@ -1,0 +1,23 @@
+kind: Invoke
+apiVersion: api.ibm.com/v1
+metadata:
+  name: prisma-airs-scan
+  namespace: my-ai-apis
+  version: "1.0"
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  input: prismaAirsScanRequest
+  output: prismaAirsScanResponse
+  endpoint:
+    http:
+      verb: POST
+      target:
+        url: https://service.api.aisecurity.paloaltonetworks.com/v1/scan/sync/request
+        urlType: plain
+        timeout: 5
+        followRedirects: false
+        persistentConnections: true
+        tlsClientProfile: tls-client-profile-default:1.0.0

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.env
+packaged.yaml
+.pytest_cache/
+deploy/dist/

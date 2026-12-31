@@ -1,0 +1,85 @@
+{
+ "scenario": "chat_completions_stream_max2",
+ "route": "chat_completions",
+ "case": "stream_max2",
+ "point": "RESPONSE",
+ "note": "real event on the Phase 2 test gateway (probe interceptor, STREAM, maxEventsPerInvocation 2), scrubbed; tests read 'event'; only the first STREAM batch is kept; provider and model names replaced by placeholders",
+ "markers": [],
+ "mode": "STREAM",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/v1/chat/completions",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJtb2RlbCI6ICJleGFtcGxlLWJlZHJvY2svYWNtZS5nZW4tb3NzLTIwYi0xOjAiLCAibWVzc2FnZXMiOiBbeyJyb2xlIjogInVzZXIiLCAiY29udGVudCI6ICJTYXkgaGVsbG8gaW4gdGhyZWUgd29yZHMuIChub25jZSAwMWQ4ZDFkOCkifV0sICJtYXhfdG9rZW5zIjogMzAwLCAicmVhc29uaW5nX2VmZm9ydCI6ICJsb3ciLCAic3RyZWFtIjogdHJ1ZX0="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "X-Request-ID": "00000000-0000-4000-8000-000000000232",
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000232",
+     "Date": "Sat, 19 Dec 2026 00:38:53 GMT",
+     "Content-Type": "text/event-stream"
+    },
+    "body": null,
+    "contentType": "text/event-stream",
+    "isStreamingResponse": true,
+    "events": [
+     {
+      "data": {
+       "choices": [
+        {
+         "delta": {
+          "content": "",
+          "role": "assistant"
+         },
+         "finish_reason": null,
+         "index": 0,
+         "obfuscation": "SbOw7weJN5p9zJgPyTqaxvQXxhlhS0lVKXcHVbaeJioKKNEOF3zRo1k2X5b8S31QJYbSf9NAnkjG2gvlBfn6lchPDsEcpXuTleHs1JnBPu5"
+        }
+       ],
+       "created": 1797640733,
+       "id": "chatcmpl-00000000-0000-4000-8000-000000000233",
+       "model": "acme.gen-oss-20b-1:0",
+       "obfuscation": "nPh3pPohILxxuig2TRQhvxw8WIf8VPlJEuQRxucRAZJhV5LXvu0rKymdwDBmkIuhSXDn2bo6QOlJURjtpqk9lW",
+       "object": "chat.completion.chunk",
+       "service_tier": "default"
+      }
+     },
+     {
+      "data": {
+       "choices": [
+        {
+         "delta": {},
+         "finish_reason": null,
+         "index": 0,
+         "obfuscation": "tM8bEq59jZ0omVwWOZdbMw8PhRheqXUMyaY6UVnaA1AgxezMMeILfSUR6iMp8wgKgVfDm79T"
+        }
+       ],
+       "created": 1797640733,
+       "id": "chatcmpl-00000000-0000-4000-8000-000000000233",
+       "model": "acme.gen-oss-20b-1:0",
+       "obfuscation": "ovn7qPi0gsRcs7f9zqCV8nruCsjUtGB9eha27NO8yLeznztp1cb1xjaKSeHrys2kP9PE",
+       "object": "chat.completion.chunk",
+       "service_tier": "default"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "request_id_constant": true,
+ "containers": 1,
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000231",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ }
+}

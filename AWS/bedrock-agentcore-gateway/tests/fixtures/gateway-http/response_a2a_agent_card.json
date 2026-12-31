@@ -1,0 +1,39 @@
+{
+ "scenario": "a2a_agent_card",
+ "route": "a2a",
+ "case": "agent_card",
+ "point": "RESPONSE",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": null,
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000073",
+     "Date": "Fri, 18 Dec 2026 23:48:34 GMT",
+     "X-Amzn-Trace-Id": "Root=1-00000000-000000000000000000000001;Parent=156e595f19eae7c2;Sampled=0;Lineage=1:6dbd3d62:0",
+     "Content-Type": "application/json"
+    },
+    "body": "eyJwcm90b2NvbFZlcnNpb24iOiAiMC4zLjAiLCAibmFtZSI6ICJleGFtcGxlLWEyYS1wcm9iZSIsICJ2ZXJzaW9uIjogIjAuMS4wIiwgImRlc2NyaXB0aW9uIjogIlByb2JlIEEyQSBhZ2VudCB0aGF0IGVjaG9lcyB0ZXh0LiIsICJ1cmwiOiAiaHR0cHM6Ly9leGFtcGxlLWEyYS5sYW1iZGEtdXJsLnVzLWVhc3QtMS5vbi5hd3MvIiwgInByZWZlcnJlZFRyYW5zcG9ydCI6ICJKU09OUlBDIiwgImNhcGFiaWxpdGllcyI6IHsic3RyZWFtaW5nIjogdHJ1ZSwgInB1c2hOb3RpZmljYXRpb25zIjogZmFsc2V9LCAiZGVmYXVsdElucHV0TW9kZXMiOiBbInRleHQvcGxhaW4iXSwgImRlZmF1bHRPdXRwdXRNb2RlcyI6IFsidGV4dC9wbGFpbiJdLCAic2tpbGxzIjogW3siaWQiOiAiZWNobyIsICJuYW1lIjogIkVjaG8iLCAiZGVzY3JpcHRpb24iOiAiUmVwZWF0cyB0aGUgdXNlcidzIHRleHQgYmFjayB3aXRoIGEgc2hvcnQgZ3JlZXRpbmcuIiwgInRhZ3MiOiBbInByb2JlIl0sICJleGFtcGxlcyI6IFsiaGVsbG8iXSwgImlucHV0TW9kZXMiOiBbInRleHQvcGxhaW4iXSwgIm91dHB1dE1vZGVzIjogWyJ0ZXh0L3BsYWluIl19XX0=",
+    "contentType": "application/json",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000072",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

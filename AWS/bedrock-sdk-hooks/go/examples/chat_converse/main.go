@@ -9,6 +9,9 @@
 // A blocked prompt surfaces as *prismaairs.BlockedError (through errors.As)
 // without the request ever leaving the process: nothing is signed, nothing
 // is sent, nothing is billed.
+//
+// Set BEDROCK_MODEL_ID to a model or inference profile enabled in your
+// account.
 package main
 
 import (
@@ -29,7 +32,7 @@ import (
 func main() {
 	modelID := os.Getenv("BEDROCK_MODEL_ID")
 	if modelID == "" {
-		modelID = "us.amazon.nova-lite-v1:0"
+		log.Fatal("set BEDROCK_MODEL_ID to a model or inference profile enabled in your account")
 	}
 	ctx := context.Background()
 
@@ -38,9 +41,13 @@ func main() {
 		log.Fatalf("loading AWS config: %v", err)
 	}
 	client := bedrockruntime.NewFromConfig(awsCfg, prismaairs.WithProtection(prismaairs.Config{
-		AppName:   "chat-example",
-		SessionID: "chat-demo-session",
+		AppName: "chat-example",
 	}))
+
+	// One client serves many conversations: the session and the end user
+	// travel with each call's context.
+	ctx = prismaairs.WithSessionID(ctx, "chat-demo-session")
+	ctx = prismaairs.WithAppUser(ctx, "demo-user")
 
 	ask := func(prompt string) string {
 		reply, err := client.Converse(ctx, &bedrockruntime.ConverseInput{

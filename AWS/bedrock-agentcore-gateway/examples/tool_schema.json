@@ -1,0 +1,17 @@
+[
+  {
+    "name": "echo",
+    "description": "Return the given text.",
+    "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+  },
+  {
+    "name": "lookup",
+    "description": "Look up a support ticket by its id and return its note.",
+    "inputSchema": {"type": "object", "properties": {"ticket": {"type": "string"}}, "required": ["ticket"]}
+  },
+  {
+    "name": "data_rows",
+    "description": "Return customer rows.",
+    "inputSchema": {"type": "object", "properties": {"count": {"type": "integer"}}}
+  }
+]

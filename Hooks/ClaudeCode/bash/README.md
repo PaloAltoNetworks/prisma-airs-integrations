@@ -16,11 +16,11 @@
 2. **Set your credentials:** `PRISMA_AIRS_API_KEY` and `PRISMA_AIRS_PROFILE_NAME` (or `_ID`).
 
 > [!NOTE]
-> The wiring in `.claude/settings.json` calls the engine with a **relative** path (`.claude/hooks/airs-hooks.sh`), so it works as-is when the agent runs hooks from your project root — otherwise swap in an absolute path.
+> The commands in `.claude/settings.json` find the engine through `${CLAUDE_PROJECT_DIR}`, so they work from every folder Claude changes to. Start Claude Code in the project root: started in a subfolder, it doesn't read these settings and [no hook runs](../README.md#what-the-hooks-cant-see-or-stop).
 
 > [!IMPORTANT]
 > **Until a key is set, the hook passes traffic through unscanned** (loud `NOT CONFIGURED` warning on every call) so it can't brick Claude Code on first run — you're **unprotected** until step 2 lands. With a key set, any scan error fails **closed** on the input side.
-> **In production set `AIRS_REQUIRE_CONFIG=1`** — an injected instruction could delete `.env` to force the pass-through (a silent bypass); `=1` keeps it fail-closed. Protect the hooks dir too. See [SECURITY.md](../../SECURITY.md).
+> **In production set `AIRS_REQUIRE_CONFIG=1`** — an injected instruction could take the key out of your shell profile to force the pass-through (a bypass); `=1` keeps it fail-closed. Protect the hooks dir too. See [SECURITY.md](../../SECURITY.md).
 
 ## Verify — no agent needed
 

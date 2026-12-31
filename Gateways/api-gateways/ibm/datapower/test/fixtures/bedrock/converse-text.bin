@@ -1,0 +1,1 @@
+{"metrics":{"latencyMs":481},"output":{"message":{"content":[{"text":"AIRSIBM-MARKER ready"}],"role":"assistant"}},"stopReason":"end_turn","usage":{"cacheReadInputTokenCount":0,"cacheReadInputTokens":0,"cacheWriteInputTokenCount":0,"cacheWriteInputTokens":0,"inputTokens":20,"outputTokens":12,"serverToolUsage":{},"totalTokens":32}}

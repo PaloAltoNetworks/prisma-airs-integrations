@@ -1,0 +1,33 @@
+{
+ "scenario": "runtime_long_path",
+ "route": "runtime",
+ "case": "long_path",
+ "point": "REQUEST",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-agent/runtimes/arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/example_gw_agent-EXAMPLE01/invocations",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJwcm9tcHQiOiAiaGVsbG8gbG9uZyBwYXRoIn0="
+   },
+   "gatewayResponse": null
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000067",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

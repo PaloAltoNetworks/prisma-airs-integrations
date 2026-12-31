@@ -2,16 +2,32 @@
   "version": 1,
   "hooks": {
     "beforeSubmitPrompt": [
-      {"command": "bash .cursor/hooks/pre_submit_prompt.sh", "timeout": 5000, "failClosed": false}
+      {
+        "command": "bash .cursor/hooks/pre_submit_prompt.sh",
+        "timeout": 10,
+        "failClosed": true
+      }
     ],
-    "beforeMCPExecution": [
-      {"command": "bash .cursor/hooks/pre_mcp_execution.sh", "timeout": 5000, "failClosed": false}
+    "preToolUse": [
+      {
+        "command": "bash .cursor/hooks/pre_mcp_execution.sh",
+        "timeout": 10,
+        "failClosed": true
+      }
     ],
     "postToolUse": [
-      {"command": "bash .cursor/hooks/scan_response.sh", "timeout": 5000, "failClosed": false}
+      {
+        "command": "bash .cursor/hooks/scan_response.sh",
+        "timeout": 10,
+        "failClosed": false
+      }
     ],
     "afterAgentResponse": [
-      {"command": "bash .cursor/hooks/agent_response_scan.sh", "timeout": 5000, "failClosed": false}
+      {
+        "command": "bash .cursor/hooks/agent_response_scan.sh",
+        "timeout": 10,
+        "failClosed": false
+      }
     ]
   }
 }

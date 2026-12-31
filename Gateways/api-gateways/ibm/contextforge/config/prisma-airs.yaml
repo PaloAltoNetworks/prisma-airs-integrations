@@ -1,0 +1,31 @@
+# Prisma AIRS for IBM ContextForge: the plugin config file. It lists only this plugin; point PLUGINS_CONFIG_FILE at it
+# (config/gateway.env.example). To run it beside other plugins, add them here with lower priority numbers: PrismaAIRS must
+# keep the highest number, so it runs last and judges what actually leaves the gateway in each direction.
+#
+# The API key is not a setting: the plugin reads the environment variable PRISMA_AIRS_API_KEY (ContextForge shows plugin
+# settings to its admins). Values may use {{ env.NAME }}; the profile below comes from PRISMA_AIRS_PROFILE.
+plugins:
+  - name: PrismaAIRS
+    kind: plugins.prisma_airs.plugin.PrismaAIRSPlugin
+    description: "Prisma AIRS checks on tool calls, prompts and resources"
+    version: "1.0.0"
+    hooks: [tool_pre_invoke, tool_post_invoke, prompt_pre_fetch, prompt_post_fetch, resource_pre_fetch, resource_post_fetch]
+    mode: sequential          # the only mode that both enforces blocks and applies masks
+    on_error: fail
+    priority: 1000
+    config:
+      # required: your security profile, by name or ID (by ID when its name holds & < > or a quote: the templating
+      # rewrites those)
+      currentProfile: "{{ env.PRISMA_AIRS_PROFILE }}"
+      # toolProfile: ""                 # tool calls and tool definitions under another profile
+      # enforcementMode: enforce        # monitor: log every decision, block and mask nothing
+      # applyDlpMasking: false          # true: a block for sensitive data alone becomes a masked copy
+      # checkToolDefinitions: true      # check each tool's definition before it runs (an allow is kept for one hour)
+      # failOpen: false                 # true: pass calls when Prisma AIRS can't answer
+      # onScanError: block              # allow: pass what Prisma AIRS can't inspect (too large, refused content)
+      # maxScanChars: 100000            # characters per scan
+      # truncationFailClosed: true      # false: scan the start of larger content and pass the rest unscanned
+      # appName: Gateway                # sent as ContextForge-<appName>
+      # agentId: ""
+      # agentVersion: ""
+      # prismaAirsEndpoint: service.api.aisecurity.paloaltonetworks.com   # or your region's host (listed in README.md)

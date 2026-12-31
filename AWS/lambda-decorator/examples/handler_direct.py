@@ -17,7 +17,9 @@ import boto3
 from prisma_airs_decorator import airs_protect
 
 bedrock = boto3.client("bedrock-runtime")
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.amazon.nova-lite-v1:0")
+# The Bedrock model id or inference profile to call, from the function's
+# configuration (no model is named in code).
+MODEL_ID = os.environ["BEDROCK_MODEL_ID"]
 
 
 @airs_protect(

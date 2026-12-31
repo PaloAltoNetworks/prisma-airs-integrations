@@ -26,6 +26,10 @@ AIRS3_FMT['anthropic'] = (function () {
             // results, always read. Encrypted parts only Anthropic can read are left out.
             // A base64 source inside one is decoded like a document's.
             else if (typeof t === 'string' && /_tool_result$/.test(t)) { AIRS3.seg(out, AIRS3.jsonText(unpacked(sealed(b), out)), 'tool'); }
+            // v3.2 (D3): the MCP connector's mcp_tool_listing (a remote server's tool names, descriptions and schemas) sits in
+            // an assistant turn that clients send back on every request, and the model reads it again each time: tool text,
+            // always read, as an MCP tools/list answer is.
+            else if (t === 'mcp_tool_listing') { AIRS3.seg(out, AIRS3.jsonText(sealed(b)), 'tool'); }
             else if (t === 'thinking') { AIRS3.seg(out, b.thinking, role === 'tool' ? 'tool' : 'assistant'); }
             else if (t === 'redacted_thinking') { if (role === 'tool') { AIRS3.seg(out, AIRS3.jsonText(b), 'tool'); } }   // encrypted: nothing to read, except where it doesn't belong
             else if (t === 'document') {
@@ -144,21 +148,26 @@ AIRS3_FMT['anthropic'] = (function () {
                 if (d.type === 'error') { break; }
                 if (d.type === 'content_block_start') {
                     var cb = d.content_block || {};
-                    // A server tool result arrives whole in its start event.
+                    // A server tool result arrives whole in its start event. Its JSON, and that of each citation (beside), is a
+                    // text of its own, and the block's text goes on after a citation (AIRS3.addPiece).
                     var known = /^(text|thinking|redacted_thinking|tool_use|server_tool_use)$/.test(String(cb.type));
-                    parts[d.index] = { type: cb.type, name: cb.name, text: known ? (cb.text || cb.thinking || '') : AIRS3.jsonText(sealed(cb)) };
+                    parts[d.index] = { type: cb.type, name: cb.name, pieces: [], beside: known ? [] : [AIRS3.jsonText(sealed(cb))] };
+                    // A tool's input comes in pieces after an empty one here; one that comes whole here is read too.
+                    var whole = /tool_use$/.test(cb.type) && cb.input && !(AIRS3.isObject(cb.input) && !AIRS3.keys(cb.input).length);
+                    if (known) { AIRS3.addPiece(parts[d.index], String(whole ? AIRS3.jsonText(cb.input) : cb.text || cb.thinking || '')); }
                     order.push(d.index);
                 } else if (d.type === 'content_block_delta' && parts[d.index]) {
-                    var dl = d.delta || {};
-                    if (dl.type === 'text_delta') { parts[d.index].text += dl.text || ''; }
-                    else if (dl.type === 'thinking_delta') { parts[d.index].text += dl.thinking || ''; }
-                    else if (dl.type === 'input_json_delta') { parts[d.index].text += dl.partial_json || ''; }
-                    else if (dl.type === 'citations_delta' && dl.citation !== undefined) { parts[d.index].text += '\n' + AIRS3.jsonText(sealed(dl.citation)); }
+                    var dl = d.delta || {}, b = parts[d.index];
+                    if (dl.type === 'text_delta') { AIRS3.addPiece(b, String(dl.text || '')); }
+                    else if (dl.type === 'thinking_delta') { AIRS3.addPiece(b, String(dl.thinking || '')); }
+                    else if (dl.type === 'input_json_delta') { AIRS3.addPiece(b, String(dl.partial_json || '')); }
+                    else if (dl.type === 'citations_delta' && dl.citation !== undefined) { b.beside.push(AIRS3.jsonText(sealed(dl.citation))); b.parted = true; }
                 }
             }
             for (var o = 0; o < order.length; o++) {
-                var p = parts[order[o]];
-                AIRS3.seg(out, p.type === 'tool_use' || p.type === 'server_tool_use' ? AIRS3.toolCall(p.name, p.text) : p.text, 'assistant');
+                var p = parts[order[o]], said = p.pieces.join('');
+                AIRS3.seg(out, p.type === 'tool_use' || p.type === 'server_tool_use' ? AIRS3.toolCall(p.name, said) : said, 'assistant');
+                for (var c = 0; c < p.beside.length; c++) { AIRS3.seg(out, p.beside[c], 'assistant'); }
             }
             return { segments: out, unreadable: null };
         },
@@ -167,7 +176,7 @@ AIRS3_FMT['anthropic'] = (function () {
         streamRefusal: function (kind, message, cx) { return { code: 200, type: 'text/event-stream', body: events(messageOf(message, cx)) }; },
         destream: function (body, path, query) {
             var raw = /:streamRawPredict$/.test(path);
-            var flag = AIRS3.isObject(body) && body.stream === true;
+            var flag = AIRS3.wantsStream(body);                             // v3.2: "true", 1, ... read as a stream too
             if (!raw && !flag) { return null; }
             var b = flag ? JSON.parse(JSON.stringify(body)) : null;
             if (b) { b.stream = false; }

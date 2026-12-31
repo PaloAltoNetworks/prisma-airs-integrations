@@ -1,0 +1,44 @@
+{
+ "scenario": "runtime_sse_buffered",
+ "route": "runtime",
+ "case": "sse_buffered",
+ "point": "RESPONSE",
+ "note": "real event captured on the Phase 2 test gateway (BUFFERED, passRequestHeaders false), scrubbed; tests read 'event'; provider and model names replaced by placeholders",
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "http": {
+   "gatewayRequest": {
+    "path": "/example-agent/invocations",
+    "httpMethod": "POST",
+    "headers": null,
+    "body": "eyJwcm9tcHQiOiAiaGVsbG8gcnVudGltZSBzdHJlYW0iLCAic3RyZWFtIjogdHJ1ZX0="
+   },
+   "gatewayResponse": {
+    "statusCode": 200,
+    "headers": {
+     "x-amzn-RequestId": "00000000-0000-4000-8000-000000000066",
+     "Date": "Fri, 18 Dec 2026 23:48:20 GMT",
+     "Content-Type": "text/event-stream",
+     "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": "example-probe-session-0000000000000001"
+    },
+    "body": "ZGF0YTogeyJldmVudCI6IHsiY29udGVudEJsb2NrRGVsdGEiOiB7ImRlbHRhIjogeyJ0ZXh0IjogIkhlbGxvIGZyb20gdGhlIHByb2JlIGFnZW50LiAifX19fQoKZGF0YTogeyJldmVudCI6IHsiY29udGVudEJsb2NrRGVsdGEiOiB7ImRlbHRhIjogeyJ0ZXh0IjogIllvdSBzYWlkOiBoZWxsbyBydW50aW1lIHN0cmVhbSJ9fX19CgpkYXRhOiAiYSBwbGFpbiBKU09OIHN0cmluZyBldmVudCIKCmRhdGE6IHsiZXZlbnQiOiB7Im1lc3NhZ2VTdG9wIjogeyJzdG9wUmVhc29uIjogImVuZF90dXJuIn19fQoKZGF0YTogeyJyZXN1bHQiOiAiSGVsbG8gZnJvbSB0aGUgcHJvYmUgYWdlbnQuIFlvdSBzYWlkOiBoZWxsbyBydW50aW1lIHN0cmVhbSIsICJyZWNlaXZlZF9zaGEyNTYiOiAiOTA3NzNhZjI3ZTA3MGI0ZDA2MDBjNWRmOTQ4NzViYjVkODc1ZDkxZmU0ZGRlOTVkNzczMjE5YmI0NmNiMGM3NSIsICJyZWNlaXZlZF9oZWFkZXJzIjogWyJDb250ZW50LUxlbmd0aCIsICJDb250ZW50LVR5cGUiLCAiSG9zdCIsICJhY2NlcHQiLCAiYmFnZ2FnZSIsICJ4LWFtem4tYmVkcm9jay1hZ2VudGNvcmUtcnVudGltZS1zZXNzaW9uLWlkIiwgIngtYW16bi1yZXF1ZXN0aWQiLCAieC1hbXpuLXRyYWNlLWlkIl19Cgo=",
+    "contentType": "text/event-stream",
+    "isStreamingResponse": false
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example-gw2-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "123456789012",
+   "REQUEST_ID": "00000000-0000-4000-8000-000000000065",
+   "SOURCE_IP": "192.0.2.10"
+  },
+  "env": null,
+  "client": null
+ },
+ "recorder_output": {
+  "interceptorOutputVersion": "1.0",
+  "http": {}
+ }
+}

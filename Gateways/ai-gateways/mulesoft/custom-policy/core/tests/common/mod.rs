@@ -26,3 +26,17 @@ pub fn pcm(samples: usize) -> Vec<u8> {
         .flat_map(|i| (((i as f64 * 440.0 * std::f64::consts::TAU / 24_000.0).sin() * 8_000.0) as i16).to_le_bytes())
         .collect()
 }
+
+/// The test card.
+pub const CARD: &str = "4111 1111 1111 1111";
+
+/// Where `piece` stands free in `text`: no letter, digit or underscore right beside it.
+pub fn places(text: &str, piece: &str) -> Vec<usize> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let beside = |at: usize| word(text[..at].chars().next_back()) || word(text[at + piece.len()..].chars().next());
+    text.match_indices(piece).map(|(at, _)| at).filter(|at| !beside(*at)).collect()
+}
+
+pub fn free(text: &str, piece: &str) -> bool {
+    !places(text, piece).is_empty()
+}

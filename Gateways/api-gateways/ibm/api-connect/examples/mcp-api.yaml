@@ -1,0 +1,55 @@
+# An API in front of an MCP server (Streamable HTTP: JSON or SSE replies), with Prisma AIRS on tool calls and their
+# results. apiFormat: mcp reads every body as JSON-RPC. A GET for a server stream is answered 405 by the policy (it would
+# hang behind the response step); DELETE passes on.
+openapi: 3.0.0
+info:
+  title: MCP server with Prisma AIRS
+  x-ibm-name: mcp-prisma-airs
+  version: 1.0.0
+servers:
+  - url: /mcp-server
+paths:
+  /mcp:
+    post: {responses: {'200': {description: OK}}}
+    get: {responses: {'405': {description: answered by Prisma AIRS}}}
+    delete: {responses: {'200': {description: OK}}}
+x-ibm-configuration:
+  type: rest
+  phase: realized
+  enforced: true
+  testable: true
+  gateway: datapower-api-gateway
+  properties:
+    target-url:
+      value: https://mcp.example.internal
+      description: The MCP server
+  assembly:
+    execute:
+      - prisma-airs:
+          version: 1.0.0
+          title: Prisma AIRS (request)
+          leg: request
+          apiFormat: mcp
+          apiKey: $(prisma-airs-api-key)
+      - invoke:
+          version: 2.0.0
+          title: MCP server
+          target-url: $(target-url)/mcp
+          timeout: 60
+      - prisma-airs:
+          version: 1.0.0
+          title: Prisma AIRS (response)
+          leg: response
+          apiFormat: mcp
+          apiKey: $(prisma-airs-api-key)
+    catch:
+      - errors:
+          - PrismaAIRSBlock
+        execute:
+          - set-variable:
+              version: 2.0.0
+              title: blocked by Prisma AIRS
+              actions:
+                - set: prisma_airs_blocked
+                  value: 'true'
+                  type: string

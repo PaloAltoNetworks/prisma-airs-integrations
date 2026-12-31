@@ -202,7 +202,63 @@ fn openai_developer_counts_as_system() {
     assert_eq!(text(Format::OpenAiChat, &b, &RoleSet::user_only().with(Role::System)), "Be terse.\n\nhi");
 }
 
+#[test]
+fn an_assistant_turns_reasoning_follows_its_role() {
+    for (member, value) in [
+        ("reasoning_content", json!("BLOCKME it is")),
+        ("reasoning", json!("BLOCKME it is")),
+        ("reasoning_details", json!([{"type": "reasoning.text", "text": "BLOCKME it is"}])),
+        ("thinking_blocks", json!([{"type": "thinking", "thinking": "BLOCKME it is", "signature": ""}])),
+    ] {
+        let b = json!({"messages":[{"role":"user","content":"hi"},
+            {"role":"assistant","content":"Paris.", member: value},{"role":"user","content":"more"}]});
+        assert_eq!(text(Format::OpenAiChat, &b, &RoleSet::user_only()), "hi\n\nmore", "{member}");
+        let e = prompt_text(Format::OpenAiChat, &b, &RoleSet::user_only().with(Role::Assistant), 20000).unwrap();
+        assert_in_order(&e.text, &["hi", "Paris.", "BLOCKME it is", "more"]);
+        // Never masked, and no hindrance to a mask in the texts beside it.
+        let written = |copy: &str| write_back(b.to_string().as_bytes(), &e.slot, copy);
+        let mut want = b.clone();
+        want["messages"][1]["content"] = json!("XXXXX.");
+        want["messages"][2]["content"] = json!("XXXX");
+        let out = written(&e.text.replace("Paris", "XXXXX").replace("more", "XXXX")).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), want, "{member}");
+        assert_eq!(written(&e.text.replace("BLOCKME", "XXXXXXX")), None, "{member}");
+    }
+    let empty = json!({"messages":[{"role":"assistant","content":"Paris.","reasoning":null,"reasoning_details":[]}]});
+    let e = prompt_text(Format::OpenAiChat, &empty, &all_roles(), 20000).unwrap();
+    assert_eq!((e.text.as_str(), e.slot), ("Paris.", Slot::Single("/messages/0/content".into())));
+}
+
+#[test]
+fn an_earlier_custom_tool_call_follows_the_assistant_role() {
+    let custom = json!({"id": "c", "type": "custom", "custom": {"name": "run", "input": "BLOCKME now"}});
+    let function = json!({"id": "d", "type": "function", "function": {"name": "f", "arguments": "{}"}});
+    let b = json!({"messages":[{"role":"user","content":"hi"},
+        {"role":"assistant","content":null,"tool_calls":[function, custom, {}]}]});
+    assert_eq!(text(Format::OpenAiChat, &b, &RoleSet::user_only()), "hi");
+    let roles = RoleSet::user_only().with(Role::Assistant);
+    let e = prompt_text(Format::OpenAiChat, &b, &roles, 20000).unwrap();
+    assert_eq!(e.text, "hi\n\ntool f: {}\n\ntool run: BLOCKME now\n\ntool unknown: ");
+    assert_eq!(e.slot, Slot::Multi, "a call has no field to write masked text back to");
+}
+
 // ---- OpenAI Responses -------------------------------------------------------------------------------------------
+
+#[test]
+fn an_earlier_reasoning_items_content_follows_the_assistant_role() {
+    let item = json!({"type": "reasoning", "id": "r", "summary": [{"type": "summary_text", "text": "In short."}],
+        "content": [{"type": "reasoning_text", "text": "BLOCKME it is"}], "encrypted_content": null});
+    let b = json!({"input": [{"role": "user", "content": "hi"}, item]});
+    assert_eq!(text(Format::OpenAiResponses, &b, &RoleSet::user_only()), "hi");
+    let roles = RoleSet::user_only().with(Role::Assistant);
+    assert_eq!(text(Format::OpenAiResponses, &b, &roles), "hi\n\nIn short.\n\nBLOCKME it is");
+    let mut b = b;
+    b["input"][1]["summary"] = json!([]);
+    let e = prompt_text(Format::OpenAiResponses, &b, &roles, 20000).unwrap();
+    let out = write_back(b.to_string().as_bytes(), &e.slot, &e.text.replace("hi", "XX")).unwrap();
+    b["input"][0]["content"] = json!("XX");
+    assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), b, "no hindrance to a mask beside it");
+}
 
 #[test]
 fn responses_input_string() {

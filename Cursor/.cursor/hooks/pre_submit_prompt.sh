@@ -21,6 +21,13 @@ print_deny() {
     jq -cn --arg message "$message" '{"continue":false,"user_message":$message}' >&3
 }
 
+# Fail closed if jq is missing (otherwise the prompt parses as empty and is allowed)
+if ! command -v jq >/dev/null 2>&1; then
+    log "ERROR: jq not installed - blocking prompt (fail-closed)"
+    printf '%s\n' '{"continue":false,"user_message":"Prisma AIRS: jq is not installed - blocking prompt (fail-closed)"}' >&3
+    exit 2
+fi
+
 # Read JSON input from stdin
 INPUT_JSON=$(cat)
 

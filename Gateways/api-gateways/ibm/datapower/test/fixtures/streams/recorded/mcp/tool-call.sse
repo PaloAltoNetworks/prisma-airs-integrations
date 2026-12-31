@@ -1,0 +1,6 @@
+event: message
+data: {"method":"notifications/message","params":{"level":"info","data":"airs-ibm-mcp: working on it"},"jsonrpc":"2.0"}
+
+event: message
+data: {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"AIRSIBM-MARKER hi"}],"structuredContent":{"result":"AIRSIBM-MARKER hi"},"isError":false}}
+

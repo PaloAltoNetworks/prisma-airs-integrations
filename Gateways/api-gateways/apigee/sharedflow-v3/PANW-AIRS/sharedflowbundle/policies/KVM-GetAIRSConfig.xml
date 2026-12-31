@@ -10,5 +10,6 @@
   <Get assignTo="airs3.kvmHook"><Key><Parameter>airs_hook</Parameter></Key></Get>
   <Get assignTo="private.airs3_bearer"><Key><Parameter>airs_bearer</Parameter></Key></Get>
   <Get assignTo="airs3.kvmAuthMode"><Key><Parameter>airs_auth_mode</Parameter></Key></Get>
+  <Get assignTo="airs3.kvmEndpoint"><Key><Parameter>airs_endpoint</Parameter></Key></Get>
   <Scope>environment</Scope>
 </KeyValueMapOperations>

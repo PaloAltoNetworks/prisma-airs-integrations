@@ -122,6 +122,20 @@ The review of the plain-instance support found one gap in the code. The `x-input
 
 Tests: 247 unit tests and 80 harness cases pass.
 
+### Fixed in 1.0.1 (17 December)
+
+Each fix has a test that failed first.
+
+- **JSON's escapes are read before a scan,** so a word or a number never runs into the letter of the escape before it, and `\uXXXX` and `\/` go as the characters they stand for: the scan gets a text as the model reads it. JSON that is never rewritten (a tool call's arguments, an MCP tool event, a tool list) is read in place and stays JSON. Any other text goes as it was sent, followed on a new line by the places around its escapes once more, with the escapes read. So does JSON inside JSON, and a text with a terminal's colour codes in it.
+- **The limit and the masks** follow the text as it was sent: Maximum Scanned Characters counts that text only, and masked text is written back into it. A mask that only the added lines hold is a block.
+- **A chat model's reasoning** is scanned under every name servers give it: `reasoning`, `reasoning_details` and `thinking_blocks` as well as `reasoning_content`, streamed or not. It is never masked, a text beside it still is, and in a request it follows the `assistant` role. It counts toward Maximum Scanned Characters, so a reply with very long reasoning can be refused. An encrypted or signed value in it, which only the provider reads, is left out with a note of its length.
+- **Other parts of a reply** are scanned as well, streamed or not, and never masked: a custom tool's input, the older `function_call`, an audio reply's transcript, the `content` of a Responses reasoning item, and the parts of a chat reply's content list that are not text, as JSON without their bytes. In a request, an earlier custom tool call and the `content` of a reasoning item follow the `assistant` role too.
+- **A reply's texts stand apart** where a part of another kind (a thought, code, a tool call, an image) comes between them, streamed or not.
+- **A stream event with a very high index** no longer takes memory for the places before it, and an item or a block that is not an object is skipped or read as a value.
+- **Pieces of a stream** that take turns are put together by their index. A tool's input is scanned without the last event too, and so is a text that the last event does not repeat.
+
+Tests: 300 unit tests pass. The Local Mode harness and the managed gateway were not run again.
+
 ## Plain API instances
 
 The three plain API instances on the managed gateway, 8 November, with the definition listing `llm,mcp,http,rest` under `metadata/capabilities/assetTypes`.
@@ -153,6 +167,7 @@ The three plain API instances on the managed gateway, 8 November, with the defin
 
 ## Not yet verified
 
+- Version 1.0.1 on a gateway: its changes are covered by unit tests only. The rows above were measured with 1.0.0.
 - Amazon Bedrock's native APIs (InvokeModel, Converse) through a plain API instance: not supported, by reasoning from the code and MuleSoft's setup. The policy has no reader for these formats or their binary event streams, so such a request would be refused as content it cannot read; called with AWS credentials, Bedrock also needs a SigV4 signature for its host, which MuleSoft adds only on a Model Proxy. Not measured.
 - On a plain API instance: Anthropic Messages (only Azure OpenAI, Gemini and DeepWiki were called), a streamed Responses API request, a streamed reply that gets blocked (only benign requests were streamed), and tool calls in a model's reply. The policy reads them with the same code as on a Model Proxy, with the format taken from the path; not measured on a plain instance.
 - A provider's other endpoints, such as embeddings, through a plain API instance: refused with 403 by reasoning from the code. Not measured.

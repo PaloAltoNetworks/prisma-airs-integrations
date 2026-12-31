@@ -1,0 +1,129 @@
+{
+ "event": {
+  "interceptorInputVersion": "1.0",
+  "mcp": {
+   "gatewayRequest": {
+    "path": "/mcp",
+    "httpMethod": "POST",
+    "headers": {},
+    "body": {
+     "id": 2,
+     "jsonrpc": "2.0",
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "mcp",
+        "version": "0.1.0"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {}
+      }
+     }
+    },
+    "context": {
+     "identity": {
+      "awsPrincipalArn": "arn:aws:iam::111122223333:role/example-agent-role"
+     }
+    }
+   },
+   "gatewayResponse": {
+    "path": "/mcp",
+    "httpMethod": "POST",
+    "headers": {},
+    "body": {
+     "jsonrpc": "2.0",
+     "id": 2,
+     "result": {
+      "tools": [
+       {
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "query": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "query"
+         ]
+        },
+        "name": "x_amz_bedrock_agentcore_search",
+        "description": "A special tool that returns a trimmed down list of tools given a context. Use this tool only when there are many tools available and you want to get a subset that matches the provided context."
+       },
+       {
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "__probe__": {
+           "type": "string"
+          },
+          "count": {
+           "type": "integer"
+          }
+         }
+        },
+        "name": "example-tools___data_rows",
+        "description": "Return customer rows."
+       },
+       {
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "__probe__": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "text"
+         ]
+        },
+        "name": "example-tools___echo",
+        "description": "Echo the given text back."
+       },
+       {
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "__probe__": {
+           "type": "string"
+          },
+          "ticket": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "ticket"
+         ]
+        },
+        "name": "example-tools___lookup",
+        "description": "Look up a support ticket by its id."
+       }
+      ],
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private"
+     }
+    },
+    "statusCode": 200,
+    "isStreamingResponse": false
+   },
+   "rawGatewayRequest": {
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"mcp\",\"version\":\"0.1.0\"},\"io.modelcontextprotocol/clientCapabilities\":{}}}}"
+   }
+  }
+ },
+ "client_context": {
+  "custom": {
+   "GATEWAY_ARN": "arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/example-gw-a1b2c3d4e5",
+   "GATEWAY_ACCOUNT_ID": "111122223333",
+   "REQUEST_ID": "10000000-0000-4000-8000-000000000032",
+   "SOURCE_IP": "203.0.113.10"
+  },
+  "env": null,
+  "client": null
+ }
+}
