@@ -52,7 +52,7 @@ Unified AIRS scanning for LLM APIs (MCP, OpenAI, Anthropic, Azure AI Foundry) - 
 |------------|----------|
 | User messages | ✅ Yes |
 | Assistant responses | ✅ Yes |
-| Tool calls (arguments) | ✅ Yes |
+| Tool calls (arguments) | ❌ No (v2.1.3: yes) |
 | Tool results | ✅ Yes |
 | System messages | ❌ No |
 
@@ -61,7 +61,7 @@ Unified AIRS scanning for LLM APIs (MCP, OpenAI, Anthropic, Azure AI Foundry) - 
 |------------|----------|
 | User messages | ✅ Yes |
 | Assistant responses | ✅ Yes |
-| Tool use (input) | ✅ Yes |
+| Tool use (input) | ❌ No (v2.1.3: yes) |
 | Tool results | ✅ Yes |
 
 ### AIRS Actions
@@ -77,24 +77,24 @@ Unified AIRS scanning for LLM APIs (MCP, OpenAI, Anthropic, Azure AI Foundry) - 
 ### Placement Guide
 
 ```xml
-<!-- RECOMMENDED: Scan both prompt and response (outbound only) -->
-<outbound>
-    <include-fragment fragment-id="panw-airs-scan-v2.1" />
-</outbound>
-
-<!-- Scan only prompts (before backend) -->
+<!-- RECOMMENDED: scan the prompt in inbound and the reply in outbound (MCP: arguments and result, in outbound) -->
 <inbound>
-    <include-fragment fragment-id="panw-airs-scan-v2.1" />
-</inbound>
-
-<!-- Scan prompts and responses separately (2 AIRS calls per request) -->
-<inbound>
+    <set-variable name="scanType" value="prompt" />
     <include-fragment fragment-id="panw-airs-scan-v2.1" />
 </inbound>
 <outbound>
+    <set-variable name="scanType" value="response" />
     <include-fragment fragment-id="panw-airs-scan-v2.1" />
 </outbound>
+
+<!-- Scan only prompts (before the backend). MCP calls are not scanned this way. -->
+<inbound>
+    <set-variable name="scanType" value="prompt" />
+    <include-fragment fragment-id="panw-airs-scan-v2.1" />
+</inbound>
 ```
+
+Without `scanType` the fragment scans the prompt only, and only in inbound.
 
 ### Testing Commands
 

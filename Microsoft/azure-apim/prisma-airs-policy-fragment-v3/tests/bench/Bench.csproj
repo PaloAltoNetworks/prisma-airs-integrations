@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><LangVersion>7.3</LangVersion><ImplicitUsings>disable</ImplicitUsings><InvariantGlobalization>true</InvariantGlobalization><TreatWarningsAsErrors>false</TreatWarningsAsErrors><NuGetAudit>false</NuGetAudit><NoWarn>CS0168;CS0219;CS1701;CS1702;CS0162;CS8019</NoWarn><SatelliteResourceLanguages>en</SatelliteResourceLanguages><TieredPGO>false</TieredPGO></PropertyGroup>
+  <ItemGroup><PackageReference Include="Newtonsoft.Json" Version="12.0.3" /></ItemGroup>
+</Project>
