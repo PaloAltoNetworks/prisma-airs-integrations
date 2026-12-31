@@ -35,6 +35,7 @@ This repository collects example configurations, sample code, and reference patt
 | [Google (Apigee SharedFlow v3)](./Gateways/api-gateways/apigee/sharedflow-v3/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [Kong (Custom Plugin v1)](./Kong/custom-plugin/) | API Gateway | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [Kong (Custom Plugin v2 — MCP + buffered SSE)](./Kong/custom-plugin-v2/) | API Gateway | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Kong (Custom Plugin v3)](./Kong/custom-plugin-v3/) | API Gateway | ✅ | ✅ | ⚠️ | ✅ | ✅ |
 | [Kong (Request Callout)](./Kong/request-callout/) | API Gateway | ✅ | ❌ | ❌ | ❌ | ❌ |
 | [Kong (AI Gateway 2.x Policies)](./Kong/ai-gateway/) | API Gateway | ✅ | ✅ | ❌ | ⚠️ | ❌ |
 | [MuleSoft (AI Gateway Custom Policy — LLM + MCP)](./Gateways/ai-gateways/mulesoft/custom-policy/) | AI Gateway | ✅ | ✅ | ⚠️ | ✅ | ⚠️ |

@@ -13,6 +13,7 @@ describe("H2 — a JWT claim must not be able to name any profile it likes", fun
     return H.run{
       config = H.cfg.base(cfg),
       request = { body = H.body.chat{{"user","hi"}}, headers = { authorization = H.bearer(claims) } },
+      credential = { id = "key-1" },          -- an auth plugin has checked the token
       upstream = { body = H.body.openai_response("ok") },
       airs = { {action="allow"}, {action="allow"} },
     }
@@ -138,6 +139,7 @@ describe("H4 — a profile can be bound by id, which a rename cannot break", fun
                            fallback_profile_name = "Strict" },
       request = { body = H.body.chat{{"user","hi"}},
                   headers = { authorization = H.bearer{ risk_tier = "low" } } },
+      credential = { id = "key-1" },
       upstream = { body = H.body.openai_response("ok") },
       airs = { {action="allow"}, {action="allow"} },
     }
@@ -148,65 +150,32 @@ describe("H4 — a profile can be bound by id, which a rename cannot break", fun
 end)
 
 -- ---------------------------------------------------------------------------
-describe("H5 — AIRS DLP masking must actually reach the client", function()
-  local masked_allow = {
-    action = "allow", category = "benign",
-    prompt_masked_data   = { data = "my card is ****-****-****-1111" },
-    response_masked_data = { data = "your card ending 1111 is active" },
-  }
+describe("H5 — a masked copy that comes with \"allow\" is used as well", function()
+  -- The live service sends one only together with "block"; m_mask_spec.lua has that case.
+  local function allow(p)
+    local s = p.contents[1].response or p.contents[1].prompt
+    local copy = { data = (s:gsub("4111%-1111%-1111", "XXXXXXXXXXXXXX")) }
+    return { action = "allow", category = "benign", [p.contents[1].response and "response_masked_data" or "prompt_masked_data"] = copy.data ~= s and copy or nil }
+  end
+  local answers = setmetatable({}, { __index = function() return allow end })
+  local function run(config)
+    return H.run{ config = H.cfg.base(config),
+                  request = { body = H.body.chat{{"user","my card is 4111-1111-1111-1111"}} },
+                  upstream = { body = H.body.openai_response("your card 4111-1111-1111-1111 is active") },
+                  airs = answers }
+  end
 
   it("is off by default — silently rewriting bodies is not a default", function()
-    local r = H.run{ config = H.cfg.base(),
-                     request = { body = H.body.chat{{"user","my card is 4111-1111-1111-1111"}} },
-                     upstream = { body = H.body.openai_response("your card 4111-1111-1111-1111 is active") },
-                     airs = { masked_allow, masked_allow } }
+    local r = run()
     expect.nil_(r.state.upstream_body)
     expect.nil_(r.state.set_body)
   end)
 
-  it("the masked prompt replaces what goes upstream", function()
-    local r = H.run{ config = H.cfg.base{ apply_dlp_masking = true },
-                     request = { body = H.body.chat{{"user","my card is 4111-1111-1111-1111"}} },
-                     upstream = { body = H.body.openai_response("ok") },
-                     airs = { masked_allow, {action="allow"} } }
-    expect.truthy(r.state.upstream_body, "the model was still being sent the raw PAN")
-    expect.contains(r.state.upstream_body, "****-****-****-1111")
-    expect.not_contains(r.state.upstream_body, "4111-1111-1111-1111")
-  end)
-
-  it("the masked response replaces what goes back to the caller", function()
-    local r = H.run{ config = H.cfg.base{ apply_dlp_masking = true },
-                     request = { body = H.body.chat{{"user","hi"}} },
-                     upstream = { body = H.body.openai_response("your card 4111-1111-1111-1111 is active") },
-                     airs = { {action="allow"}, masked_allow } }
-    expect.truthy(r.state.set_body, "SCM showed a successful mask while Kong discarded the redacted text")
-    expect.contains(r.state.set_body, "ending 1111")
-    expect.not_contains(r.state.set_body, "4111-1111-1111-1111")
-  end)
-
-  it("the envelope survives — only the content field is substituted", function()
-    local r = H.run{ config = H.cfg.base{ apply_dlp_masking = true },
-                     request = { body = H.body.chat{{"user","hi"}} },
-                     upstream = { body = H.body.openai_response("your card 4111-1111-1111-1111 is active") },
-                     airs = { {action="allow"}, masked_allow } }
-    local decoded = cjson.decode(r.state.set_body)
-    expect.truthy(decoded.choices, "a client parsing the OpenAI envelope must still find it")
-    expect.eq(decoded.choices[1].message.content, "your card ending 1111 is active")
-  end)
-
-  it("no masked data means no mutation — never blank the body", function()
-    local r = H.run{ config = H.cfg.base{ apply_dlp_masking = true },
-                     request = { body = H.body.chat{{"user","hi"}} },
-                     upstream = { body = H.body.openai_response("nothing sensitive here") },
-                     airs = { {action="allow"}, {action="allow"} } }
-    expect.nil_(r.state.set_body)
-  end)
-
-  it("masking is recorded, so a mutated body is never a silent one", function()
-    local r = H.run{ config = H.cfg.base{ apply_dlp_masking = true },
-                     request = { body = H.body.chat{{"user","hi"}} },
-                     upstream = { body = H.body.openai_response("your card 4111-1111-1111-1111 is active") },
-                     airs = { {action="allow"}, masked_allow } }
+  it("with the setting, both directions get the masked text", function()
+    local r = run{ apply_dlp_masking = true }
+    expect.contains(r.state.upstream_body, "XXXXXXXXXXXXXX-1111")
+    expect.contains(r.state.set_body, "XXXXXXXXXXXXXX-1111")
+    expect.not_contains(r.state.set_body, "4111")
     expect.eq(r.serialize.airs.scans[2].masked, true)
   end)
 end)

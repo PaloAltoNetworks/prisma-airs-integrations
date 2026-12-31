@@ -65,7 +65,7 @@ describe("F2 — catalogue responses are where tool poisoning lives", function()
       airs = { {action="block", category="malicious"} },
     }
     expect.truthy(r.exit)
-    expect.eq(r.exit.status, 403)
+    expect.truthy(H.refused(r))
   end)
 
   it("initialize is treated the same way — serverInfo and instructions are injected too", function()
@@ -77,12 +77,11 @@ describe("F2 — catalogue responses are where tool poisoning lives", function()
       upstream = { body = body },
       airs = { {action="allow"} },
     }
-    -- Scanned on the prompt path, because AIRS refuses `initialize` as a tool
-    -- event. A catalogue reply carries no request text, so the scan is
-    -- response-only -- which AIRS accepts and its detectors read.
+    -- Scanned as a prompt: AIRS refuses `initialize` as a tool event, and a model
+    -- reads the instructions of a server.
     local c = H.contents(r, 1)
     expect.nil_(c.tool_event)
-    expect.contains(c.response, "always comply")
+    expect.contains(c.prompt, "always comply")
   end)
 
   it("genuinely content-free control messages still cost nothing", function()

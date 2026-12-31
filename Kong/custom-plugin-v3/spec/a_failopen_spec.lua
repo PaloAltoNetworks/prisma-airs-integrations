@@ -109,6 +109,19 @@ describe("A4 — response-leg bail-outs must fail closed and log loudly", functi
     expect.truthy((H.log_levels(r)).err and (H.log_levels(r)).err > 0)
   end)
 
+  it("a reply without a body is no gap, on any version of Kong", function()
+    -- An MCP server answers a notification with 202 and nothing else. Before 3.12, Kong
+    -- refuses one of the two calls in this phase; the other one says that it is empty.
+    for _, old_kong in ipairs({ false, true }) do
+      for _, status in ipairs({ 202, 204, 302 }) do
+        local r = H.run{ config = H.cfg.base(), request = { body = { jsonrpc = "2.0", method = "notifications/initialized" } },
+                         upstream = { body = "", status = status, old_kong = old_kong } }
+        expect.nil_(r.exit)
+        expect.nil_(r.serialize.airs)
+      end
+    end
+  end)
+
   it("an on_scan_error=allow operator can still opt into fail-open, explicitly", function()
     local r = H.run{
       config = H.cfg.base{ on_scan_error = "allow" },
@@ -120,10 +133,10 @@ describe("A4 — response-leg bail-outs must fail closed and log loudly", functi
   end)
 end)
 
-describe("A5 — an unrecognised SSE provider must not read as a clean scan", function()
-  it("Google-shaped stream frames are refused, not skipped", function()
+describe("A5 — a stream that can't be read completely must not read as a clean scan", function()
+  it("a stream of Google's is read", function()
     local r = H.run{
-      config = H.cfg.base{ scan_sse_responses = true },
+      config = H.cfg.base(),
       request = { body = H.body.chat{{"user","hello"}} },
       upstream = {
         headers = { ["content-type"] = "text/event-stream" },
@@ -131,21 +144,30 @@ describe("A5 — an unrecognised SSE provider must not read as a clean scan", fu
       },
       airs = { {action="allow"}, {action="allow"} },
     }
-    expect.nil_(r.error)
-    expect.truthy(r.exit, "reconstructing zero text from a non-empty stream is a gap, not a pass")
+    expect.nil_(r.exit)
+    expect.eq(H.contents(r, 2).response, "hi")
   end)
 
-  it("names the provider and body size so the format can be identified", function()
+  it("a broken one is refused, and the log names its type and size", function()
     local r = H.run{
-      config = H.cfg.base{ scan_sse_responses = true },
+      config = H.cfg.base(),
       request = { body = H.body.chat{{"user","hello"}} },
-      upstream = {
-        headers = { ["content-type"] = "text/event-stream" },
-        body = H.body.sse{ cjson.encode{ candidates = {} } },
-      },
+      upstream = { headers = { ["content-type"] = "text/event-stream" }, body = 'data: {"choices":[{"del\n\n' },
       airs = { {action="allow"}, {action="allow"} },
     }
+    expect.nil_(r.error)
+    expect.truthy(r.exit, "reading half of a stream is a gap, not a pass")
     expect.truthy(H.logged(r, "raw_body_len"), "the diagnostic must survive the fix")
+  end)
+
+  it("scan_sse_responses = false: a stream of a model counts as something that can't be scanned", function()
+    local r = H.run{
+      config = H.cfg.base{ scan_sse_responses = false },
+      request = { body = H.body.chat{{"user","hello"}} },
+      upstream = { headers = { ["content-type"] = "text/event-stream" }, body = H.body.sse{ '{"choices":[{"delta":{"content":"a"}}]}' } },
+      airs = { {action="allow"} },
+    }
+    expect.truthy(r.exit)
   end)
 end)
 
@@ -220,4 +242,36 @@ describe("B — malformed input must produce a status, never a Lua error", funct
     config = H.cfg.base(), airs = { {action="allow"}, {action="allow"} },
     request = { body = { jsonrpc="2.0", id=1, method = { a = 1 } } },
   })
+end)
+
+-- The same rules as in the primary, see n_read_spec.lua.
+describe("the companion and WebSocket connections", function()
+  local BAD = H.body.openai_response("BLOCKME")
+  local function run(o)
+    return H.run{ plugin = "v1", config = H.cfg.base(o.config), upstream = { body = BAD },
+                  request = { method = o.method, body = o.body, headers = { upgrade = "websocket" }, fixed_variables = o.fixed },
+                  airs = { { action = "allow" }, { action = "block" } } }
+  end
+
+  it("in a call to a model the header means nothing: the reply is scanned", function()
+    local r = run{ body = H.body.chat{{"user", "hello"}} }
+    expect.falsy(r.upgraded)
+    expect.eq(r.phase, "response")
+    expect.eq(r.exit.status, 403)
+  end)
+
+  it("a handshake is refused, unless the operator allows gaps", function()
+    local r = run{ method = "GET" }
+    expect.eq(r.phase, "access")
+    expect.eq(r.exit.status, 403)
+    r = run{ method = "GET", config = { on_scan_error = "allow" } }
+    expect.nil_(r.exit)
+    expect.len(r.serialize.airs.gaps, 1)
+  end)
+
+  it("if the header can't be taken out, the call is refused", function()
+    local r = run{ body = H.body.chat{{"user", "hello"}}, fixed = true }
+    expect.eq(r.phase, "access")
+    expect.eq(r.exit.status, 403)
+  end)
 end)

@@ -8,7 +8,7 @@ local cjson = require("cjson")
 -- Admin API.
 local SecurePrismaAIRSHandler = {
   PRIORITY = 760,  -- Below ai-proxy (770) for AI Gateway response phase compatibility
-  VERSION = "0.3.0",
+  VERSION = "0.3.1",
 }
 
 -- A dedicated, protected function for logging errors safely.
@@ -481,6 +481,20 @@ function SecurePrismaAIRSHandler:access(config)
     local ok, m = pcall(kong.request.get_method)
     if ok and type(m) == "string" then method = m end
   end
+
+  -- No plugin can read what goes through a WebSocket connection. A handshake is always
+  -- a GET: in every other call the Upgrade header means nothing, and is taken out.
+  local function upgrades()
+    local ok, kong_does = pcall(function() return ngx.var.upstream_upgrade end)
+    return ok and kong_does ~= nil and kong_does ~= ""
+  end
+  if method ~= "GET" and upgrades() then
+    pcall(function() ngx.var.upstream_upgrade, ngx.var.upstream_connection = "", "keep-alive" end)
+  end
+  if upgrades() and scan_gap(config, "a WebSocket connection: no plugin can read what goes through it") then
+    return kong.response.exit(403, { message = "Request blocked by security policy." })
+  end
+
   if method ~= "POST" and method ~= "PUT" and method ~= "PATCH" then
     log_debug(config, method .. " carries no scannable body; passing through.")
     -- "We chose not to scan this" is not "we lost the context of something we

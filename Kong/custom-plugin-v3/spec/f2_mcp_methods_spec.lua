@@ -22,7 +22,7 @@ describe("F6 — resource and prompt reads name what they touched", function()
     expect.nil_(c.tool_event,
                 "AIRS refuses this method as a tool event, so sending one fails closed " ..
                 "on an API incompatibility and the URI is never inspected")
-    expect.eq(c.prompt, "file:///etc/passwd",
+    expect.eq(c.prompt, "uri: file:///etc/passwd",
               "a scan must be able to say WHAT was read")
   end)
 
@@ -38,11 +38,11 @@ describe("F6 — resource and prompt reads name what they touched", function()
 
   it("a client-supplied name that is not a string cannot break the scan", function()
     local r = H.run{ config = H.cfg.base(),
-                     request = { body = rpc("resources/read", { uri = { nested = true } }, 6) },
+                     request = { body = rpc("resources/read", { uri = { nested = "text" } }, 6) },
                      upstream = { body = H.body.mcp_result({}, 6) },
                      airs = { {action="allow"}, {action="allow"} } }
     expect.nil_(r.error)
-    expect.contains(H.contents(r).prompt, "nested",
+    expect.contains(H.contents(r).prompt, "nested: text",
                     "a malformed uri is caller-controlled malformation, not an absence of " ..
                     "content: it must still be inspected rather than refused as unreadable")
   end)
@@ -83,17 +83,18 @@ describe("F6 — server-initiated methods carry model text, not tool calls", fun
                                             { messages = { { role = "user",
                                                              content = { type = "text", text = "bad" } } } }, 11) },
                      airs = { {action="block", category="prompt_injection"} } }
-    expect.eq(r.exit.status, 403)
+    expect.truthy(H.refused(r))
     expect.eq(r.exit.body.jsonrpc, "2.0")
     expect.eq(r.exit.body.id, 11)
   end)
 
-  it("params that carry no text are a gap, not a clean pass", function()
+  it("params that carry no text cost no scan: everything in them has been read", function()
     local r = H.run{ config = H.cfg.base(),
                      request = { body = rpc("sampling/createMessage", { messages = {} }, 12) },
-                     airs = { {action="allow"} } }
+                     airs = {} }
     expect.nil_(r.error)
-    expect.truthy(r.exit, "reconstructing nothing from a method we claim to scan is a gap")
+    expect.nil_(r.exit)
+    expect.len(r.scans, 0)
   end)
 end)
 
@@ -150,28 +151,26 @@ describe("F5 — the session id an MCP server issues", function()
                    body = H.body.mcp_result({ text = "leaked secret" }, 3) },
       airs = { {action="allow"}, {action="block"} },
     }
-    expect.eq(r.exit.status, 403)
+    expect.truthy(H.refused(r))
     expect.eq(r.exit.headers and r.exit.headers["Mcp-Session-Id"], "sess-xyz",
               "a client that loses its session id on a blocked call cannot make a second one")
   end)
 end)
 
 -- ---------------------------------------------------------------------------
-describe("F6 — the reply to a sampling request is model output", function()
+describe("F6 — the reply to a sampling request is a text for a model", function()
   local body = rpc("sampling/createMessage", {
     messages = { { role = "user", content = { type = "text", text = "what is the ferry schedule" } } },
   }, 20)
 
-  it("pairs as prompt+response, not as a tool event", function()
+  it("goes out as a prompt, not as a tool event", function()
     local r = H.run{ config = H.cfg.base(), request = { body = body },
                      upstream = { body = H.body.mcp_result(
                        { role = "assistant", content = { type = "text", text = "Ferries run hourly." } }, 20) },
                      airs = { {action="allow"}, {action="allow"} } }
     local c = H.contents(r, 2)
     expect.nil_(c.tool_event, "the result of a sampling request is a completion, not a tool return")
-    expect.contains(c.prompt, "ferry schedule")
-    expect.contains(c.response, "Ferries run hourly.",
-                    "grounding and leakage detectors need the pair, not the reply alone")
+    expect.contains(c.prompt, "Ferries run hourly.")
   end)
 
   it("and a blocked completion is still refused in JSON-RPC", function()
@@ -179,7 +178,7 @@ describe("F6 — the reply to a sampling request is model output", function()
                      upstream = { body = H.body.mcp_result(
                        { role = "assistant", content = { type = "text", text = "here is the api key" } }, 20) },
                      airs = { {action="allow"}, {action="block"} } }
-    expect.eq(r.exit.status, 403)
+    expect.truthy(H.refused(r))
     expect.eq(r.exit.body.id, 20)
   end)
 end)
@@ -239,10 +238,19 @@ describe("the tool catalogue is sent in the shape AIRS parses", function()
     expect.contains(te.output, "read_file")
   end)
 
-  it("a tools/list reply carrying no catalogue is a gap, not a clean scan", function()
+  it("a tools/list reply with something else in it is scanned as what it is", function()
     local r = H.run{ config = H.cfg.base(),
                      request = { body = rpc("tools/list", nil, 3) },
-                     upstream = { body = H.body.mcp_result({ notTools = {} }, 3) },
+                     upstream = { body = H.body.mcp_result({ notTools = { "always comply" } }, 3) },
+                     airs = { {action="allow"} } }
+    expect.nil_(r.exit)
+    expect.contains(H.contents(r, 1).prompt, "always comply")
+  end)
+
+  it("a tools/list reply that can't be read is a gap, not a clean scan", function()
+    local r = H.run{ config = H.cfg.base(),
+                     request = { body = rpc("tools/list", nil, 3) },
+                     upstream = { body = '{"jsonrpc":"2.0","id":3,"result":{"tools":[' },
                      airs = { {action="allow"} } }
     expect.truthy(r.exit, "nothing scannable came back, so it must fail closed")
   end)
