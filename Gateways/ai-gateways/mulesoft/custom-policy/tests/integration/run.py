@@ -357,6 +357,43 @@ def masking_rewrites_reply():
 
 
 @case
+def masking_needs_every_detection_on_the_prompt():
+    # Sensitive data is the only finding, but another detection timed out: the text may hold more, so it stays blocked.
+    reset()
+    status, _, raw, _ = send(8087, "openai", "my code is DLPME today DETECTORLATE")
+    check(status == 403, f"status {status}: {raw[:200]!r}")
+    check(hits() == 0, "upstream reached")
+
+
+@case
+def masking_needs_every_detection_on_the_reply():
+    for fmt in FORMATS:
+        reset()
+        status, _, raw, _ = send(8087, fmt, "hello", headers={"x-mock-reply": "text:your code is DLPME today DETECTORLATE"})
+        check(status == 403, f"{fmt}: status {status}: {raw[:200]!r}")
+        check(b"XXXXX" not in raw and b"DLPME" not in raw, f"{fmt}: client got {raw[:200]!r}")
+
+
+@case
+def an_unfinished_answer_with_masked_text_does_not_fail_open():
+    # An allow with masked text in which another detection timed out is a failed scan. onApiError allow lets a failed scan
+    # through, but not one in which something was found.
+    reset()
+    status, _, raw, _ = send(8095, "openai", "my code is MASKOK today DETECTORLATE")
+    check(status == 503, f"status {status}: {raw[:200]!r}")
+    check(hits() == 0, "upstream reached")
+    for fmt in FORMATS:
+        reset()
+        status, _, raw, _ = send(8095, fmt, "hello", headers={"x-mock-reply": "text:your code is MASKOK today DETECTORLATE"})
+        check(status == 503 and b"MASKOK" not in raw, f"{fmt}: status {status}: {raw[:200]!r}")
+    reset()
+    status, _, raw, _ = send(8095, "openai", "my code is MASKOK today")
+    check(status == 200, f"finished, masked: status {status}: {raw[:200]!r}")
+    status, _, raw, _ = send(8095, "openai", "ERR500 please")
+    check(status == 200, f"nothing found, failed open: status {status}: {raw[:200]!r}")
+
+
+@case
 def masking_on_stream_blocks():
     reset()
     status, _, raw, _ = send(8087, "openai", "hello", stream=True, headers={"x-mock-reply": "text:your code is DLPME today"})

@@ -57,6 +57,18 @@ AIRS3.SLOTS = 8;
  * keys were all made and its own lookup hit with a scan id. AM-Airs3Reset sets it false on every leg, so a lookup that didn't
  * run or didn't finish is a miss, whatever the runtime's lookupcache variables still hold from the other leg (L6). */
 AIRS3.cacheHit = function (k) { return AIRS3.get('vcHit' + k) === 'true'; };
+/* v3.2.2: whether an answer reports a detection that failed or timed out. Then nobody knows whether the rest of the text is
+ * clean, so nothing passes on such an answer: an allow is a scanner failure, and a block stays one, masked copy or not. */
+AIRS3.incomplete = function (body) {
+    return body.error === true || body.timeout === true || body.category === 'error' || body.category === 'timeout' || (AIRS3.isArray(body.errors) && body.errors.length > 0);
+};
+/* v3.2.2: the places a masked copy names, over all patterns. From this many on it isn't applied. */
+AIRS3.MOST_PLACES = 1000;
+AIRS3.places = function (copy) {
+    var list = AIRS3.isArray(copy.pattern_detections) ? copy.pattern_detections : [], n = 0;
+    for (var i = 0; i < list.length; i++) { if (AIRS3.isObject(list[i]) && AIRS3.isArray(list[i].locations)) { n += list[i].locations.length; } }
+    return n;
+};
 AIRS3.judge = function (k) {
     var sfx = k > 1 ? String(k) : '';
     // A hit stands for the allow it was written from: only a clean allow is ever written (airs3-cache.js).
@@ -83,7 +95,7 @@ AIRS3.judge = function (k) {
     else if (status !== 200) { outcome = 'failure'; note = 'Prisma AIRS answered HTTP ' + status; }
     else if (!AIRS3.isObject(body)) { outcome = 'failure'; note = 'an answer that is not a JSON object'; }
     else if (body.action !== 'allow' && body.action !== 'block') { outcome = 'failure'; note = 'an answer with no action'; }
-    else if (body.action === 'allow' && (body.error === true || body.timeout === true || body.category === 'error' || body.category === 'timeout')) {
+    else if (body.action === 'allow' && AIRS3.incomplete(body)) {
         outcome = 'failure'; note = 'an allow that reports an error or a time-out';
     } else { outcome = body.action; }
     return { status: status, body: body, outcome: outcome, note: note, own: own };
@@ -106,7 +118,7 @@ AIRS3.hasMasked = function (body) {
  * not a clean allow pass (failOpen, onScanError, or the prompt-only rule). */
 AIRS3.decide = function (j) {
     var leg = AIRS3.get('leg'), format = AIRS3.get('format');
-    var body = j.body, outcome = j.outcome, note = j.note, dets = [], masked = null, isTool = false;
+    var body = j.body, outcome = j.outcome, note = j.note, dets = [], masked = null, isTool = false, copy = null;
     var d = { status: j.status, body: body, category: '', scanId: '', maskedText: null, via: '' };
     function flags(obj, prefix) { if (!AIRS3.isObject(obj)) { return; } for (var k in obj) { if (obj[k] === true) { dets.push(prefix + k); } } }
     // Detections: this leg's side first, then the other side, then tool events; each a true flag. MCP text goes to Prisma
@@ -127,11 +139,11 @@ AIRS3.decide = function (j) {
         }
         if (AIRS3.isObject(td) && entries === 0 && AIRS3.isObject(td.summary)) { flags(td.summary.detections, 'tool.'); }
         var md = leg === 'request' ? body.prompt_masked_data : body.response_masked_data;
-        if (AIRS3.isObject(md) && typeof md.data === 'string') { masked = md.data; }
+        if (AIRS3.isObject(md) && typeof md.data === 'string') { masked = md.data; copy = md; }
         if (isTool) {
             var te = leg === 'request' ? td.input_detected : td.output_detected;
             var ent = te && AIRS3.isArray(te.detection_entries) ? te.detection_entries[0] : null;
-            if (ent && AIRS3.isObject(ent.masked_data) && typeof ent.masked_data.data === 'string') { masked = ent.masked_data.data; }
+            if (ent && AIRS3.isObject(ent.masked_data) && typeof ent.masked_data.data === 'string') { masked = ent.masked_data.data; copy = ent.masked_data; }
         }
         d.category = typeof body.category === 'string' ? body.category : '';
         d.scanId = typeof body.scan_id === 'string' ? body.scan_id : '';
@@ -145,25 +157,37 @@ AIRS3.decide = function (j) {
     var streamSeen = AIRS3.get('stream') === 'event-stream-reply';
     if (format === 'mcp') {
         if (outcome === 'allow' && AIRS3.hasMasked(body)) { outcome = 'block'; note = 'Prisma AIRS asked to mask text that v3 never rewrites'; }
-    } else if (masked !== null && outcome === 'block' && AIRS3.get('applyMask') === 'true' && onlyDlp && !streamSeen) { outcome = 'mask'; }
+    } else if (masked !== null && outcome === 'block' && AIRS3.get('applyMask') === 'true' && onlyDlp && !streamSeen) {
+        if (AIRS3.incomplete(body)) { note = 'not masked: a detection failed or timed out, so the text may hold more than sensitive data'; }
+        else { outcome = 'mask'; }
+    }
     else if (masked !== null && outcome === 'allow') {
         if (streamSeen) { outcome = 'block'; note = 'Prisma AIRS asked to mask text that v3 never rewrites'; }
         else { outcome = 'mask'; }
     }
     if (outcome === 'mask') {
         var seg = AIRS3.parse(AIRS3.get('segments')) || {};
-        if (seg.cut || seg.fixed || masked.length !== seg.length) { outcome = 'block'; note = 'the masked text could not be written back exactly'; }
+        if (AIRS3.places(copy) >= AIRS3.MOST_PLACES) { outcome = 'block'; note = 'not masked: too many findings in one scan'; }
+        else if (seg.cut || seg.fixed || masked.length !== seg.length) { outcome = 'block'; note = 'the masked text could not be written back exactly'; }
         else { d.maskedText = masked; }
     }
 
     // The reply leg judges the reply: on LLM traffic, a block whose detections are all the prompt's (sent as context) lets
-    // it through. MCP scans carry no context, so their prompt.* detections are the reply's own.
+    // it through. MCP scans carry no context, so their prompt.* detections are the reply's own. v3.2.2: only when every
+    // detection has answered and there is nothing to mask in the reply; otherwise it isn't known to be clean.
     if (outcome === 'block' && leg === 'response' && format !== 'mcp' && AIRS3.get('phase') !== 'both' && dets.length) {
         var promptOnly = true;
         for (var p = 0; p < dets.length; p++) { if (dets[p].indexOf('prompt.') !== 0) { promptOnly = false; } }
-        if (promptOnly && (AIRS3.get('promptVerdict') === 'allow' || AIRS3.get('promptVerdict') === 'mask')) { outcome = 'allow'; note = 'only the prompt context was flagged; the reply itself was clean'; d.via = 'prompt-only'; }
+        if (promptOnly && masked !== null) { note = note || 'only the prompt was flagged, but there was something to mask in the reply'; }
+        else if (promptOnly && AIRS3.incomplete(body)) { note = 'only the prompt was flagged, but a detection failed or timed out, so the reply is not known to be clean'; }
+        else if (promptOnly && (AIRS3.get('promptVerdict') === 'allow' || AIRS3.get('promptVerdict') === 'mask')) { outcome = 'allow'; note = 'only the prompt context was flagged; the reply itself was clean'; d.via = 'prompt-only'; }
     }
-    if (outcome === 'failure' && AIRS3.get('failOpen') === 'true' && !j.own) { outcome = 'allow'; note = 'failed open: ' + note; d.via = 'failOpen'; }
+    // v3.2.2: an answer that carries a masked copy doesn't fail open. Prisma AIRS had found something before a detection failed
+    // or timed out, and the text would go on as it is.
+    if (outcome === 'failure' && AIRS3.get('failOpen') === 'true' && !j.own) {
+        if (AIRS3.hasMasked(body)) { note = 'failOpen does not apply, because Prisma AIRS had found text to mask: ' + note; }
+        else { outcome = 'allow'; note = 'failed open: ' + note; d.via = 'failOpen'; }
+    }
     if (outcome === 'refused' && AIRS3.get('onScanError') === 'allow') { outcome = 'allow'; note = 'gap allowed: ' + note; d.via = 'onScanError'; }
     d.outcome = outcome; d.note = note; d.dets = dets;
     d.passes = outcome === 'allow' || outcome === 'mask';

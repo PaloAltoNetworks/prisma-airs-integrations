@@ -62,6 +62,10 @@ pub fn retryable(error: &ScanError) -> bool {
     match error {
         ScanError::Timeout | ScanError::Transport(_) => true,
         ScanError::Status(code) => *code == 429 || (500..=599).contains(code),
-        ScanError::Undecodable | ScanError::MissingAction | ScanError::BreakerOpen | ScanError::Incomplete(_) => false,
+        ScanError::Undecodable
+        | ScanError::MissingAction
+        | ScanError::BreakerOpen
+        | ScanError::Incomplete(_)
+        | ScanError::IncompleteWithMask(_) => false,
     }
 }

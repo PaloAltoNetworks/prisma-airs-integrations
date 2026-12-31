@@ -1,0 +1,4 @@
+# From 1.100 on, Rust can't link MuleSoft's PDK 1.10.0 (duplicate symbol: _initialize). The locked dependencies need 1.89 or newer.
+[toolchain]
+channel = "1.99.0"
+targets = ["wasm32-wasip1"]

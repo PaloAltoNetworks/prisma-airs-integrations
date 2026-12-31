@@ -19,6 +19,8 @@ use serde_json::{json, Map, Value};
 
 use crate::settings::ProfileRef;
 
+/// From this many places on, over all patterns, a masked copy is not applied.
+pub const MOST_PLACES: usize = 1000;
 /// The longest `transaction_id` or `session_id` AIRS accepts.
 pub const MAX_ID_CHARS: usize = 100;
 
@@ -165,6 +167,9 @@ pub struct Verdict {
     pub detections: Vec<String>,
     /// AIRS's masked version of this leg's text, when its profile masks.
     pub masked_text: Option<String>,
+    /// Whether the masked text may stand in for the original: every detection service answered, and the copy names fewer
+    /// than [`MOST_PLACES`] places. After a failure or a timeout, the text may hold more than what was found.
+    pub mask_complete: bool,
 }
 
 impl Verdict {
@@ -185,6 +190,8 @@ pub enum ScanError {
     BreakerOpen,
     /// AIRS answered allow while one of its detection services failed or timed out (`feature:status` each).
     Incomplete(Vec<String>),
+    /// The same, and the answer carries masked text for this leg: AIRS had found something before.
+    IncompleteWithMask(Vec<String>),
 }
 
 impl fmt::Display for ScanError {
@@ -197,6 +204,9 @@ impl fmt::Display for ScanError {
             ScanError::MissingAction => write!(f, "the Prisma AIRS reply has no allow or block action"),
             ScanError::BreakerOpen => write!(f, "the circuit breaker is open"),
             ScanError::Incomplete(features) => write!(f, "Prisma AIRS detection services failed: {}", features.join(", ")),
+            ScanError::IncompleteWithMask(features) => {
+                write!(f, "Prisma AIRS found text to mask, then detection services failed: {}", features.join(", "))
+            }
         }
     }
 }
@@ -218,7 +228,20 @@ pub fn parse_verdict(status: u16, body: &[u8], leg: Leg) -> Result<Verdict, Scan
     let text = |key: &str| obj.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     let category = text("category");
     let flag = |key: &str| obj.get(key) == Some(&Value::Bool(true));
-    let degraded = flag("error") || flag("timeout") || matches!(category.as_deref(), Some("error") | Some("timeout"));
+    let degraded = flag("error")
+        || flag("timeout")
+        || matches!(category.as_deref(), Some("error") | Some("timeout"))
+        || obj.get("errors").and_then(Value::as_array).is_some_and(|e| !e.is_empty());
+    let (own, other, prefix, masked_key) = match leg {
+        Leg::Prompt => ("prompt_detected", "response_detected", "response.", "prompt_masked_data"),
+        Leg::Response => ("response_detected", "prompt_detected", "prompt.", "response_masked_data"),
+    };
+    let masked_text = obj
+        .get(masked_key)
+        .and_then(|m| m.get("data"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     if degraded && action == Action::Allow {
         let mut features: Vec<String> = obj
             .get("errors")
@@ -234,21 +257,18 @@ pub fn parse_verdict(status: u16, body: &[u8], leg: Leg) -> Result<Verdict, Scan
         if features.is_empty() {
             features.push(format!("category:{}", category.as_deref().unwrap_or("error")));
         }
-        return Err(ScanError::Incomplete(features));
+        return Err(if masked_text.is_some() { ScanError::IncompleteWithMask(features) } else { ScanError::Incomplete(features) });
     }
-    let (own, other, prefix, masked_key) = match leg {
-        Leg::Prompt => ("prompt_detected", "response_detected", "response.", "prompt_masked_data"),
-        Leg::Response => ("response_detected", "prompt_detected", "prompt.", "response_masked_data"),
-    };
     let mut detections = true_flags(obj.get(own));
     detections.extend(true_flags(obj.get(other)).into_iter().map(|f| format!("{prefix}{f}")));
-    let masked_text = obj
-        .get(masked_key)
-        .and_then(|m| m.get("data"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    Ok(Verdict { action, scan_id: text("scan_id"), report_id: text("report_id"), category, detections, masked_text })
+    let mask_complete = !degraded && places(obj.get(masked_key)) < MOST_PLACES;
+    Ok(Verdict { action, scan_id: text("scan_id"), report_id: text("report_id"), category, detections, masked_text, mask_complete })
+}
+
+/// The places a masked copy names, over all its patterns.
+fn places(copy: Option<&Value>) -> usize {
+    let patterns = copy.and_then(|c| c.get("pattern_detections")).and_then(Value::as_array);
+    patterns.into_iter().flatten().filter_map(|p| p.get("locations").and_then(Value::as_array)).map(Vec::len).sum()
 }
 
 /// Reads a tool event's verdict: the same gate and degraded-allow rule as [`parse_verdict`], plus the true flags of

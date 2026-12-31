@@ -136,6 +136,17 @@ Each fix has a test that failed first.
 
 Tests: 300 unit tests pass. The Local Mode harness and the managed gateway were not run again.
 
+### Fixed in 1.0.2 (31 December)
+
+Each fix has a test that failed first.
+
+- **Masking needs an answer of every detection.** Prisma AIRS can block for sensitive data and report in the same answer that another detection failed or timed out. The text may then hold more than what was found, so it stays blocked. Before, with Apply DLP Masking on, the masked text went on.
+- **An allow with an entry in `errors`** counts as a failed scan, like one with `error` or `timeout`. With Apply DLP Masking on, `onApiError` allow doesn't let such an answer through if it carries masked text for a text that could be masked in place, or for a stream: Prisma AIRS had found something, and the text would go on as it is.
+- **A masked copy that names 1,000 places or more** is not applied: the content is blocked.
+- **The build** pins Rust 1.99.0 (`rust-toolchain.toml`). Rust 1.100 and 1.101 can't link MuleSoft's PDK 1.10.0, and the locked dependencies need 1.89 or newer.
+
+Tests: 303 unit tests and 83 harness cases pass, the harness on Omni Gateway 1.12.12 in Local Mode. The managed gateway was not run again.
+
 ## Plain API instances
 
 The three plain API instances on the managed gateway, 8 November, with the definition listing `llm,mcp,http,rest` under `metadata/capabilities/assetTypes`.
@@ -153,7 +164,7 @@ The three plain API instances on the managed gateway, 8 November, with the defin
 
 | Claim | Result |
 |---|---|
-| Every format, both legs, streamed and not | 80 of 80 cases pass: 52 for Model Proxy traffic, including an injection in an earlier user turn (every format), an injection in a document block, masking across turns, and a Gemini speech reply (audio with no file header, streamed and not) passing, and 28 for MCP traffic, including text behind a `data:` prefix in a tool argument and in a tool description, a tool result dressed as an image, and a tool result carrying a real image and audio passing |
+| Every format, both legs, streamed and not | 83 of 83 cases pass: 55 for Model Proxy traffic, including an injection in an earlier user turn (every format), an injection in a document block, masking across turns, sensitive data beside a timed-out detection staying blocked on both legs, also when the policy fails open, and a Gemini speech reply (audio with no file header, streamed and not) passing, and 28 for MCP traffic, including text behind a `data:` prefix in a tool argument and in a tool description, a tool result dressed as an image, and a tool result carrying a real image and audio passing |
 | MCP traffic | Refusals in-protocol on both legs, a poisoned tool list, batches (and a batch over the limit), control messages passing unscanned, event-stream replies scanned whole, a GET stream refused with 405, the session header and the server's own session, a scanner failure and a rejected configuration answering `-32003`, monitor and fail-open modes, and an LLM body carrying JSON-RPC members taking the MCP path |
 | Scanning an open event stream as it passes | Measured with a mock stream sending events at 0, 1.5 and 3 s and closing at 4.5 s: scanning each event held all three until 4.5 s. Without scanning they arrived when sent. So Allow MCP Event Streams passes such streams unscanned instead. |
 | A blocked streamed reply leaks no stream bytes | Pass |
@@ -167,7 +178,7 @@ The three plain API instances on the managed gateway, 8 November, with the defin
 
 ## Not yet verified
 
-- Version 1.0.1 on a gateway: its changes are covered by unit tests only. The rows above were measured with 1.0.0.
+- Versions 1.0.1 and 1.0.2 on the managed gateway: its rows above were measured with 1.0.0. The Local Mode harness ran with 1.0.2, and its cases don't touch what 1.0.1 changed, which unit tests cover.
 - Amazon Bedrock's native APIs (InvokeModel, Converse) through a plain API instance: not supported, by reasoning from the code and MuleSoft's setup. The policy has no reader for these formats or their binary event streams, so such a request would be refused as content it cannot read; called with AWS credentials, Bedrock also needs a SigV4 signature for its host, which MuleSoft adds only on a Model Proxy. Not measured.
 - On a plain API instance: Anthropic Messages (only Azure OpenAI, Gemini and DeepWiki were called), a streamed Responses API request, a streamed reply that gets blocked (only benign requests were streamed), and tool calls in a model's reply. The policy reads them with the same code as on a Model Proxy, with the format taken from the path; not measured on a plain instance.
 - A provider's other endpoints, such as embeddings, through a plain API instance: refused with 403 by reasoning from the code. Not measured.

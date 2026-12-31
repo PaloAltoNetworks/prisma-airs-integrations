@@ -2,7 +2,7 @@
 
 It judges the element of `contents` that is scanned (the last one; earlier elements are context) by markers:
 BLOCKME blocks, DLPME blocks as sensitive data with masked text, MASKOK allows with masked text, DETECTORFAIL allows
-with a failed detection service, SLOWME waits 10 s, ERR500 answers 500, GARBAGE answers a body that is not JSON.
+with a failed detection service, DETECTORLATE beside DLPME or MASKOK adds one that timed out, SLOWME waits 10 s, ERR500 answers 500, GARBAGE answers a body that is not JSON.
 Every scan body is kept for GET /__scans; POST /__reset clears them. Standard library only.
 MCP tool events follow the contract a live tenant enforced on 7 Nov 2026: a tool event outside it is a 400, and
 the markers apply to its input and output.
@@ -98,8 +98,12 @@ def verdict(body, n):
         out.update(category="malicious", action="block")
         out[detected] = {"dlp": True}
         out[f"{leg}_masked_data"] = {"data": text.replace("DLPME", "XXXXX"), "pattern_detections": []}
+        if "DETECTORLATE" in text:
+            out.update(timeout=True, errors=[{"content_type": leg, "feature": "pi", "status": "timeout"}])
     elif "MASKOK" in text:
         out[f"{leg}_masked_data"] = {"data": text.replace("MASKOK", "XXXXXX"), "pattern_detections": []}
+        if "DETECTORLATE" in text:
+            out.update(errors=[{"content_type": leg, "feature": "pi", "status": "timeout"}])
     elif "DETECTORFAIL" in text:
         out.update(error=True, errors=[{"content_type": leg, "feature": "dlp", "status": "error"}])
     return text, out

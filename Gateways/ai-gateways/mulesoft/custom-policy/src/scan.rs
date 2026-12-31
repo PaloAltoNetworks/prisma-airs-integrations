@@ -84,6 +84,7 @@ pub(crate) async fn scan(client: &HttpClient, shared: &Shared, ctx: &ScanContext
                 category: Some("benign".into()),
                 detections: Vec::new(),
                 masked_text: None,
+                mask_complete: true,
             };
             return (ScanOutcome::Verdict(verdict), record);
         }
