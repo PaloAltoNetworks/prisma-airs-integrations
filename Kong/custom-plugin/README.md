@@ -4,13 +4,15 @@ A Kong Gateway plugin that scans AI/LLM traffic using Prisma AIRS. Supports both
 
 > Also available on [Kong Plugin Hub](https://developer.konghq.com/plugins/prisma-airs-intercept/)
 
+> **New installations:** use [v3](../custom-plugin-v3/). It reads every text in both directions, for any provider, and all of MCP. It has the same plugin name and knows every setting of this version, so it can also replace this one. Only an `api_endpoint` that starts with `http://` has to change: v3 takes `https://` only.
+
 ## Coverage
 
 | Phase | Supported | Notes |
 |-------|:---------:|-------|
 | Prompt | Yes | Access phase scans prompts before forwarding to LLM |
-| Response | Yes | Response phase scans completions before returning to client |
-| Streaming | No | Requires buffering; 5-second timeout |
+| Response | Yes | Response phase scans completions in OpenAI's format before returning to client. For other formats, see [Multi-Provider Support](#multi-provider-support-kong-ai-gateway) |
+| Streaming | Buffered | A streamed reply in OpenAI's format is scanned as a whole. The client gets it when it is complete, not token by token |
 
 > For threat categories, see the [Prisma AIRS documentation](https://pan.dev/prisma-airs/api/airuntimesecurity/usecases/).
 
@@ -179,22 +181,24 @@ The plugin fails closed (blocks requests) when:
 - No user prompt found in request
 - AIRS API unreachable or returns error
 - AIRS verdict is not `allow`
+- The reply is packed and can't be read completely: in another way than gzip, in several parts, or to more than 16 MB (the plugin asks the backend for a plain one)
+- The client asks for a WebSocket connection, because no plugin can read what goes through it
 
 ## Multi-Provider Support (Kong AI Gateway)
 
-When used with Kong's [AI Proxy plugin](https://developer.konghq.com/plugins/ai-proxy/), this plugin automatically supports all LLM providers:
+This plugin reads OpenAI's format. Behind Kong's [AI Proxy plugin](https://developer.konghq.com/plugins/ai-proxy/), it sees requests after AI Proxy has translated them for the provider, and replies before AI Proxy has translated them back. Measured on Kong 3.8 to 3.17:
 
-- OpenAI / Azure OpenAI
-- Anthropic Claude
-- Google Gemini / Vertex AI
-- AWS Bedrock
-- Mistral, Cohere, and more
+| Provider behind AI Proxy | Prompt | Reply |
+|--------------------------|--------|-------|
+| OpenAI, and others that speak its format | Scanned | Scanned, also when streamed |
+| Anthropic Claude, Ollama | Scanned | Not scanned. The plugin writes a warning to the log |
+| Google Gemini | Every request is refused (403) | |
 
-Kong AI Proxy normalizes all requests/responses to OpenAI format. The AIRS plugin (priority 760) runs after AI Proxy (priority 770) in the response phase, ensuring responses are already transformed.
+For Claude, Gemini, Ollama and other formats, use [v3](../custom-plugin-v3/), which reads all of them. Amazon Bedrock, Mistral and Cohere behind AI Proxy were not tested with this version.
 
 ### Setup with AI Gateway
 
-1. **Configure AI Proxy** for your provider:
+1. **Configure AI Proxy** for a provider that speaks OpenAI's format:
 ```bash
 curl -X POST "https://us.api.konghq.com/v2/control-planes/${CONTROL_PLANE_ID}/core-entities/plugins" \
   -H "Authorization: Bearer ${KONNECT_TOKEN}" \
@@ -205,12 +209,12 @@ curl -X POST "https://us.api.konghq.com/v2/control-planes/${CONTROL_PLANE_ID}/co
     "config": {
       "route_type": "llm/v1/chat",
       "model": {
-        "provider": "anthropic",
-        "name": "claude-3-5-sonnet-latest"
+        "provider": "openai",
+        "name": "gpt-4o"
       },
       "auth": {
-        "header_name": "x-api-key",
-        "header_value": "YOUR_ANTHROPIC_KEY"
+        "header_name": "Authorization",
+        "header_value": "Bearer YOUR_OPENAI_KEY"
       }
     }
   }'
@@ -218,19 +222,20 @@ curl -X POST "https://us.api.konghq.com/v2/control-planes/${CONTROL_PLANE_ID}/co
 
 2. **Add AIRS plugin** to the same service (see Installation above)
 
-3. **Send requests** in OpenAI format - Kong handles translation:
+3. **Send requests** in OpenAI format:
 ```bash
 curl -X POST http://kong-gateway/llm/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Hello Claude"}]}'
+  -d '{"messages":[{"role":"user","content":"Hello"}]}'
 ```
 
 ## Limitations
 
-- Requires OpenAI chat completion format (use AI Proxy for other providers)
-- Scans last user message in conversation
-- Response scanning requires response buffering
-- No streaming support
+- Reads OpenAI's chat completion format only
+- Scans the last user message of the conversation, and the text of the reply. Tool calls, system prompts and earlier messages are not scanned
+- Response scanning requires response buffering: a streamed reply arrives in one piece
+- A reply without text in OpenAI's format goes on without a scan, with a warning in the log
+- **Kong 3.8 and older:** a client that speaks HTTP/2 gets HTTP 500, because Kong can't buffer a reply for it. Leave `http2` out of `proxy_listen`. On 3.8.0 with `ai-proxy`, a refused reply arrives without the text of the refusal, and the client waits for it until it gives up
 
 ## Troubleshooting
 

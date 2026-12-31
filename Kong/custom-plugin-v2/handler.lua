@@ -7,7 +7,7 @@ local cjson = require("cjson")
 
 local SecurePrismaAIRSHandler = {
     PRIORITY = 1000,
-    VERSION = "0.2.2",
+    VERSION = "0.2.3",
 }
 
 local function log_error(reason, verdict)
@@ -142,6 +142,85 @@ local function is_sse_response()
     return is_sse_content_type(get_response_content_type())
 end
 
+-- Kong-coupled: no plugin can read what goes through a WebSocket connection, so this route
+-- opens none. A handshake is always a GET: in every other call the Upgrade header means
+-- nothing, and is taken out.
+local function opens_websocket()
+    local function asked()
+        local ok, kong_does = pcall(function() return ngx.var.upstream_upgrade end)
+        return ok and kong_does ~= nil and kong_does ~= ""
+    end
+    if kong.request.get_method() ~= "GET" and asked() then
+        pcall(function() ngx.var.upstream_upgrade, ngx.var.upstream_connection = "", "keep-alive" end)
+    end
+    return asked()
+end
+
+-- Kong-coupled: Kong's AI plugins run behind this one. In 3.11 to 3.15, they set
+-- ngx.ctx.buffered_proxying to nil for a call that wants a stream: then no `response` phase
+-- comes. As a default of the table, the value outlives that. Kong takes the default away
+-- before it uses the table for another request (tablepool).
+local function keep_buffering()
+    local major, minor = string.match(tostring(kong.version), "^(%d+)%.(%d+)")
+    local version = (tonumber(major) or 0) * 1000 + (tonumber(minor) or 0)
+    if version < 3011 or version > 3015 then return end
+    pcall(function()
+        if ngx.ctx.buffered_proxying then
+            ngx.ctx.buffered_proxying = nil
+            -- Over HTTPS the table has a default already, the one of the handshake: it stays, behind this one.
+            setmetatable(ngx.ctx, { __index = setmetatable({ buffered_proxying = true }, getmetatable(ngx.ctx)) })
+        end
+    end)
+end
+
+-- What a server writes into Content-Encoding although the reply isn't packed. "none" keeps a proxy from packing a stream.
+local NOT_PACKED = { identity = true, none = true, ["utf-8"] = true, utf8 = true }
+local MOST_BYTES = 16 * 1024 * 1024
+
+-- Unpacks gzip. Returns nil if that isn't possible, if the text is longer than MOST_BYTES, or if anything stands behind
+-- the packed text: a client may read that, too.
+local function unpacked(body)
+    local found, zlib = pcall(require, "ffi-zlib")
+    if not found then return nil end
+    local at, size, out = 1, 0, {}
+    local function input(most)
+        -- The last stretch goes byte by byte, so that `at` shows where the packed text ends.
+        local n = #body - at + 1 > most and most or 1
+        at = at + n
+        local piece = string.sub(body, at - n, at - 1)
+        return piece ~= "" and piece or nil
+    end
+    local function output(piece)
+        size = size + #piece
+        if size > MOST_BYTES then return nil, "too long" end
+        out[#out + 1] = piece
+        return true
+    end
+    local ran, done = pcall(zlib.inflateGzip, input, output, 4096)
+    return ran and done and at > #body and table.concat(out) or nil
+end
+
+-- Kong-coupled: the reply as text. A reply packed with gzip is unpacked for the scan.
+-- Returns nil if it can't be read.
+local function readable(body)
+    -- A server can send the header more than once: all of them count.
+    local header = (kong.service.response.get_headers(1000) or {})["Content-Encoding"] or ""
+    local packing
+    for word in string.gmatch(string.lower(type(header) == "table" and table.concat(header, ",") or header), "[^%s,]+") do
+        if not NOT_PACKED[word] then packing = packing and "more than one" or word end
+    end
+    if not packing or body == "" then return body end
+    if packing ~= "gzip" and packing ~= "x-gzip" then return nil end
+    if string.sub(body, 1, 2) ~= "\31\139" then
+        -- zlib's own packing under the name gzip: some clients unpack that, too.
+        local one, two = string.byte(body, 1, 2)
+        if two and one % 16 == 8 and (one * 256 + two) % 31 == 0 then return nil end
+        -- ai-proxy on the same route may have unpacked it already.
+        return body
+    end
+    return unpacked(body)
+end
+
 -- Kong-coupled: read the full buffered response body. Shared by MCP + LLM + SSE
 -- paths; doc-preferred call first, upstream's call as fallback (pcall-guarded).
 local function get_buffered_body()
@@ -195,11 +274,19 @@ end
 -- walks it once, appending text + tool-call args in stream order.
 
 local function extract_openai_chat(items)
-    local out = {}
+    -- With `n`, the pieces of several answers alternate in one stream: each answer is put together on its own.
+    local answers, order = {}, {}
     for _, it in ipairs(items) do
         local d = it.decoded
         if type(d) == "table" and type(d.choices) == "table" then
-            for _, ch in ipairs(d.choices) do
+            for i, ch in ipairs(d.choices) do
+                local number = tonumber(ch.index) or i - 1
+                local out = answers[number]
+                if not out then
+                    out = {}
+                    answers[number] = out
+                    order[#order + 1] = number
+                end
                 local delta = ch.delta
                 if type(delta) == "table" then
                     if type(delta.content) == "string" then
@@ -218,7 +305,12 @@ local function extract_openai_chat(items)
             end
         end
     end
-    return table.concat(out)
+    local texts = {}
+    for _, number in ipairs(order) do
+        local text = table.concat(answers[number])
+        if text ~= "" then texts[#texts + 1] = text end
+    end
+    return table.concat(texts, "\n")
 end
 
 local function extract_anthropic_messages(items)
@@ -424,6 +516,18 @@ local function is_mcp_request(request_body)
     return false, nil
 end
 
+-- Pure: could a body be read as an MCP message and as something else, too? An MCP message has these members and no others.
+-- Some programs read a name in any letters ("Method").
+local MCP_MEMBERS = { jsonrpc = true, id = true, method = true, params = true, result = true, error = true }
+local function reads_two_ways(body, is_mcp)
+    for name in pairs(body) do
+        if is_mcp and not MCP_MEMBERS[name] then return true end
+        local plain = type(name) == "string" and string.lower(name)
+        if not is_mcp and (plain == "method" or plain == "jsonrpc") then return true end
+    end
+    return false
+end
+
 local function is_mcp_control_message(method)
     -- These MCP methods are protocol handshakes with no scannable content
     local control_methods = {
@@ -438,6 +542,55 @@ local function is_mcp_control_message(method)
     return control_methods[method] or false
 end
 
+-- cjson, but a number such as 1e999 can be written, too.
+local any_number = cjson
+if cjson.new then
+    any_number = cjson.new()
+    any_number.encode_invalid_numbers(true)
+end
+
+-- Pure: the text of one MCP message: its result, or all of it if anything stands beside the result, because some clients
+-- read an error first. What isn't JSON is taken as it is. Returns nil for JSON that can't be read here, because a client
+-- may read it.
+local function mcp_message_text(text)
+    text = text:gsub("^\239\187\191", "")                  -- a byte order mark
+    local ok, message = pcall(cjson.decode, text)
+    if not ok then
+        -- Half of a letter: JavaScript leaves it when it cuts a text. cjson can't read it, clients can.
+        ok, message = pcall(cjson.decode, (text:gsub("\\u[dD][89a-fA-F]%x%x", "\\ufffd")))
+    end
+    if not ok and text:find("^%s*[{%[]") then return nil end
+    if not ok or type(message) ~= "table" then return text end
+    local alone = message.result ~= nil
+    for name in pairs(message) do
+        alone = alone and (name == "result" or name == "id" or name == "jsonrpc")
+    end
+    local encoded, json = pcall(any_number.encode, alone and message.result or message)
+    return encoded and json or nil
+end
+
+-- Kong-coupled: everything a client can read in the reply of an MCP server: one message as JSON, or a stream (SSE), in which
+-- ids, comments and other messages can stand before the result. If a reply isn't marked as a stream, or is an error, clients
+-- show all of it. Returns nil if a part of it can't be read here.
+local function mcp_reply_text(body)
+    if body:find("%z") then return nil end                 -- UTF-16, or no text at all
+    local events = parse_sse((body:gsub("^\239\187\191", "")))
+    local ok, status = pcall(kong.response.get_status)
+    local stream = is_sse_response() and #events > 0 and not (ok and status >= 300)
+    local texts = {}
+    if not stream then
+        texts[1] = mcp_message_text(body)
+        if not texts[1] then return nil end
+    end
+    for _, event in ipairs(events) do
+        local text = mcp_message_text(event)
+        if stream and not text then return nil end
+        texts[#texts + 1] = text or event
+    end
+    return table.concat(texts, "\n")
+end
+
+-- Returns the payload, or nil and a reason if the reply can't be read completely.
 local function build_mcp_tool_event_payload(config, request_body, response_body)
     local method = request_body.method or "unknown"
     local params = request_body.params or {}
@@ -456,23 +609,8 @@ local function build_mcp_tool_event_payload(config, request_body, response_body)
 
     local output_str = ""
     if response_body then
-        local body = response_body
-        -- kong.log.info("MCP tool_event: raw response_body = " .. string.sub(body, 1, 500))
-        -- Strip SSE framing from remote MCP servers (e.g. "event: message\ndata: {...}")
-        local sse_json = body:match("^event:%s*message%s+data:%s*(.+)")
-        if sse_json then
-            -- kong.log.info("MCP tool_event: SSE framing detected, stripped to JSON = " .. string.sub(sse_json, 1, 500))
-            body = sse_json
-        end
-        local ok, decoded = pcall(cjson.decode, body)
-        if ok and decoded then
-            -- kong.log.info("MCP tool_event: cjson.decode succeeded")
-            local ok2, encoded = pcall(cjson.encode, decoded.result or decoded)
-            output_str = ok2 and encoded or ""
-            -- kong.log.info("MCP tool_event: output_str = " .. string.sub(output_str, 1, 500))
-        else
-            -- kong.log.info("MCP tool_event: cjson.decode failed, decoded = " .. tostring(decoded))
-        end
+        output_str = mcp_reply_text(response_body)
+        if not output_str then return nil, "The reply of the MCP server can't be read here, so it can't be scanned." end
     end
 
     local request_id = kong.request.get_header("Kong-Request-ID")
@@ -522,7 +660,14 @@ local function build_prompt_payload(config, scan_type, request_body, response_bo
         if ok and decoded_response then
             -- OpenAI format
             if decoded_response.choices and decoded_response.choices[1] then
-                content_object.response = decoded_response.choices[1].message.content
+                -- With `n`, there are several answers.
+                local texts = {}
+                for _, choice in ipairs(decoded_response.choices) do
+                    local message = type(choice) == "table" and choice.message
+                    local text = type(message) == "table" and message.content
+                    if type(text) == "string" and text ~= "" then texts[#texts + 1] = text end
+                end
+                content_object.response = table.concat(texts, "\n")
                 -- Bedrock Converse format
             elseif decoded_response.output and decoded_response.output.message then
                 local resp_content = decoded_response.output.message.content
@@ -532,6 +677,9 @@ local function build_prompt_payload(config, scan_type, request_body, response_bo
                     content_object.response = resp_content
                 end
             end
+        end
+        if type(content_object.response) ~= "string" or content_object.response == "" then
+            kong.log.warn("SecurePrismaAIRSHandler: No text in a known format found in the reply, so nothing of it was scanned.")
         end
     end
 
@@ -631,6 +779,8 @@ end
 -- Detailed reason is logged server-side only; the client gets a generic body.
 local function deny(verdict, reason, block_message)
     log_error(reason, verdict)
+    -- The refusal isn't packed, whatever the reply was.
+    kong.response.clear_header("Content-Encoding")
     if verdict_status(verdict) == 503 then
         return kong.response.exit(503, { message = "Security scanning temporarily unavailable." })
     end
@@ -643,6 +793,14 @@ function SecurePrismaAIRSHandler:access(config)
     log_debug(config, "Access phase triggered.")
     kong.service.request.enable_buffering()
 
+    if opens_websocket() then
+        log_error("A WebSocket connection was asked for, and no plugin can read what goes through it.", "blocked")
+        return kong.response.exit(403, { message = "Request blocked by security policy." })
+    end
+    keep_buffering()
+    -- A packed reply can't be read, so the backend is asked for a plain one.
+    kong.service.request.set_header("Accept-Encoding", "identity")
+
     local request_body, err = kong.request.get_body()
     if err or not request_body then
         log_error("Could not get request body: " .. tostring(err), "blocked")
@@ -651,6 +809,11 @@ function SecurePrismaAIRSHandler:access(config)
 
     -- Check if this is an MCP request
     local is_mcp, mcp_method = is_mcp_request(request_body)
+
+    if type(request_body) == "table" and reads_two_ways(request_body, is_mcp) then
+        log_error("The body can be read as an MCP message and as something else, too, so it can't be scanned as one of them.", "blocked")
+        return kong.response.exit(403, { message = "Request blocked by security policy." })
+    end
 
     if is_mcp then
         log_debug(config, "MCP request detected, method: " .. tostring(mcp_method))
@@ -736,9 +899,16 @@ function SecurePrismaAIRSHandler:response(config)
         return
     end
 
+    response_body_str = readable(response_body_str)
+    if not response_body_str then
+        return deny("blocked", "The reply is packed in a way that can't be read here, so it can't be scanned.",
+                    "Response blocked by security policy.")
+    end
+
     -- MCP response scanning
     if kong.ctx.shared.is_mcp then
-        local payload = build_mcp_tool_event_payload(config, original_request_body, response_body_str)
+        local payload, unreadable = build_mcp_tool_event_payload(config, original_request_body, response_body_str)
+        if not payload then return deny("blocked", unreadable, "MCP response blocked by security policy.") end
         local verdict, reason = send_scan(config, payload)
 
         if verdict ~= "allow" then
@@ -780,10 +950,7 @@ function SecurePrismaAIRSHandler:response(config)
         end
         if lim.blocked then
             -- Secure default: response too large to scan in full -> do not return it.
-            log_error("SSE response exceeds scannable size", "blocked")
-            return kong.response.exit(403, {
-                message = "Response blocked by security policy."
-            })
+            return deny("blocked", "SSE response exceeds scannable size", "Response blocked by security policy.")
         end
         text = lim.text
 

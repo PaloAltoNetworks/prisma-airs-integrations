@@ -4,6 +4,8 @@ A Kong Gateway plugin that scans AI/LLM traffic **and** Model Context Protocol (
 
 v2 extends [v1](../custom-plugin/) with MCP JSON-RPC inspection: `tools/call` requests are scanned in the access phase using the AIRS `tool_event` content type, and corresponding MCP responses are scanned in the response phase. Bedrock Converse request/response shape is also handled alongside OpenAI chat-completion format. v2 also performs **buffered SSE (`text/event-stream`) response scanning** — it detects streamed LLM responses, reconstructs the assistant text + tool-call arguments from the fully buffered body, and scans the completed response before returning it.
 
+> **New installations:** use [v3](../custom-plugin-v3/). It reads every text in both directions, for any provider, and all of MCP. It has the same plugin name and knows every setting of this version, so it can also replace this one. Two of them need a change first: with `profile_claim`, v3 wants `fallback_profile_name` and either `profile_claim_map` or `profile_claim_allow`; and `api_endpoint` has to start with `https://`.
+
 > Use v1 for OpenAI-only / AI-Gateway-fronted LLM traffic. Use v2 when the same Kong service also brokers MCP tool calls (typically MCP-over-HTTP or SSE-framed remote MCP servers), and/or **serves streamed (`text/event-stream`) LLM responses** that you want scanned.
 
 ## Coverage
@@ -12,11 +14,11 @@ v2 extends [v1](../custom-plugin/) with MCP JSON-RPC inspection: `tools/call` re
 
 | Scanning Phase | Supported | Description |
 |----------------|:---------:|-------------|
-| Prompt | ✅ | Access phase scans user prompts (OpenAI `messages[]` and Bedrock Converse `content[].text`) |
-| Response | ✅ | Response phase scans LLM completions (OpenAI `choices[].message.content` and Bedrock `output.message.content`) |
-| Streaming | ✅ | `text/event-stream` responses are detected, the streamed text + tool-call args reconstructed from the **fully buffered** body, and scanned before return. The client receives the full response **after completion, not token-by-token**. Covers OpenAI chat, OpenAI Responses, and Anthropic Messages SSE. |
-| Pre-tool call | ✅ | MCP `tools/call` requests scanned as `tool_event` (`input` = arguments JSON) |
-| Post-tool call | ✅ | MCP `tools/call` responses scanned as `tool_event` (`output` = result JSON; SSE framing stripped) |
+| Prompt | Yes | Access phase scans user prompts (OpenAI `messages[]` and Bedrock Converse `content[].text`) |
+| Response | Yes | Response phase scans LLM completions (OpenAI `choices[].message.content` and Bedrock `output.message.content`) |
+| Streaming | Yes | `text/event-stream` responses are detected, the streamed text + tool-call args reconstructed from the **fully buffered** body, and scanned before return. The client receives the full response **after completion, not token-by-token**. Covers OpenAI chat, OpenAI Responses, and Anthropic Messages SSE. |
+| Pre-tool call | Yes | MCP `tools/call` requests scanned as `tool_event` (`input` = arguments JSON) |
+| Post-tool call | Yes | MCP `tools/call` responses scanned as `tool_event` (`output` = result JSON; SSE framing stripped) |
 
 ## What's new vs v1
 
@@ -26,13 +28,13 @@ v2 extends [v1](../custom-plugin/) with MCP JSON-RPC inspection: `tools/call` re
 | MCP awareness | None | Detects JSON-RPC 2.0; routes `tools/call` to AIRS `tool_event` |
 | MCP control messages | N/A | `initialize`, `initialized`, `ping`, `notifications/initialized`, `tools/list`, `resources/list`, `prompts/list` bypass AIRS |
 | Response body source | `ngx.ctx.buffered_body` | Shared helper: `kong.response.get_raw_body()` (documented `response`-phase call) first, falling back to `kong.service.response.get_raw_body()` — both pcall-guarded |
-| SSE framing | N/A | Strips `event: message\ndata: {...}` envelopes from remote MCP servers before decoding |
+| SSE framing | N/A | Reads every event of a stream that a remote MCP server sends: the result of a message, or all of it if an error or anything else stands beside the result |
 | Buffered SSE response scanning | N/A | Detects `text/event-stream`, reconstructs OpenAI chat / OpenAI Responses / Anthropic Messages text + tool-call args, scans the completed response (LLM path only; MCP behavior unchanged) |
 | Plugin `PRIORITY` | `760` (runs after `ai-proxy` priority `770`) | `1000` (runs **before** `ai-proxy`) |
-| `VERSION` string | `0.3.0` | `0.2.2` |
+| `VERSION` string | `0.3.1` | `0.2.3` |
 | `timeout_ms` / `debug` config | Honored | **Honored** (`timeout_ms` applied to the AIRS call; debug logs gated on `debug`) |
 
-> ⚠️ **Priority change.** v2 runs at priority `1000`, **above** Kong's `ai-proxy` (`770`). If you front a non-OpenAI provider with AI Proxy and rely on Proxy's request normalization, v2 will see the **un-normalized** request body (e.g., Bedrock Converse). v2 handles Bedrock Converse natively, but other shapes (Anthropic Messages, Gemini `contents`, etc.) are not parsed. Use v1 if you want the AIRS scan to see AI-Proxy-normalized OpenAI JSON.
+> **Priority change.** v2 runs at priority `1000`, **above** Kong's `ai-proxy` (`770`). If you front a non-OpenAI provider with AI Proxy and rely on Proxy's request normalization, v2 will see the **un-normalized** request body (e.g., Bedrock Converse). v2 handles Bedrock Converse natively, but other shapes (Anthropic Messages, Gemini `contents`, etc.) are not parsed. Use v1 if you want the AIRS scan to see AI-Proxy-normalized OpenAI JSON.
 
 ## Configuration
 
@@ -96,6 +98,8 @@ Unit tests (pure resolver helpers, no Kong runtime needed):
 ```bash
 lua spec/profile_selection_spec.lua
 ```
+
+`spec/reply_scan_spec.lua` checks that every reply is read. It needs `cjson`; its first lines say how to run it in the Kong image.
 
 ## Installation
 
@@ -304,16 +308,22 @@ Fails closed (blocks) when:
 - LLM path: no user prompt found
 - AIRS API unreachable, non-200, empty body, or undecodable JSON
 - AIRS verdict is not `allow`
+- The reply is packed and can't be read completely: in another way than gzip, in several parts, or to more than 16 MB (the plugin asks the backend for a plain one)
+- A body has `method` or `jsonrpc` and beside it something that is no part of an MCP message, for example `messages` or `prompt`
+- The reply of an MCP server is JSON that can't be read here: broken, or nested too deeply
+- The client asks for a WebSocket connection, because no plugin can read what goes through it
 
 MCP control messages and MCP response phase scans that find no body **fail open** (log a warning and proceed) — the access-phase MCP scan has already gated the tool call.
 
 ## Limitations
 
-- **Buffered SSE.** Streamed `text/event-stream` responses **are** scanned, but only after the full response is buffered and reconstructed — the client receives the completed response, **not token-by-token**. True per-frame streaming pass-through is not implemented. Requires an **HTTP/1.1 upstream and HTTP/1.1 `proxy_listen`** (Kong response buffering does not apply to HTTP/2 / gRPC upstreams, and AI-Gateway streaming is unsupported on HTTP/2). MCP `text/event-stream` handling is unchanged (the narrow `event: message\ndata: {...}` strip); buffered reconstruction applies to the LLM response path only.
+- **Buffered SSE.** Streamed `text/event-stream` responses **are** scanned, but only after the full response is buffered and reconstructed — the client receives the completed response, **not token-by-token**. True per-frame streaming pass-through is not implemented. Kong can't buffer a reply for gRPC upstreams, and before 3.9 not for clients that speak HTTP/2. An MCP result that comes as a stream is read event by event: other messages, ids and comments can stand before it.
 - Buffered SSE reconstruction is capped at `sse_max_scan_chars` (default 20000). By default (`sse_truncation_fail_closed=true`) a response exceeding the cap **cannot be fully scanned and is blocked (403)** — we do not return a response we could not scan in full. Operators who prefer availability can set `sse_truncation_fail_closed=false` to scan only the first `sse_max_scan_chars` and return the full (partly unscanned) response anyway. Over-limit always emits a `kong.log.warn` and, when `sse_set_observability_headers=true`, an `x-prisma-airs-sse-truncated: true` header.
 - **Provenance of the `20000` default.** It mirrors the conservative response / tool-output scan cap used by other Prisma AIRS reference integrations (e.g. the `codex-hooks`, `claude-code-hooks`, `Cline`, and `Windsurf` integration READMEs all cap scanned output at 20,000 chars). The `sse_max_scan_chars` and `scan_sse_responses` config **fields are specific to this Kong v2 plugin** — no other public AIRS integration exposes an SSE-specific scan-size knob (the Apigee Vertex SSE proxy uses a smaller per-event threshold for cumulative scanning, a different model). Adjust the cap to your AIRS profile's limits and latency budget.
 - LLM request prompt is read from `messages[].content` for the first `role=user` message: string content is scanned directly; array/table content uses the first item's `.text` when present, otherwise the table is JSON-serialized and scanned as-is. This covers OpenAI chat completions, common Anthropic Messages text blocks, and Bedrock Converse. OpenAI Responses is read from top-level `input` (string or array). Only a body with neither a usable `messages` user turn nor `input` falls through to "no prompt found".
 - MCP detection keys off JSON-RPC `method`/`jsonrpc` fields; non-JSON-RPC tool protocols are not recognized
+- **Behind `ai-proxy`,** this plugin sees a reply in the provider's own format, before `ai-proxy` translates it. Measured on Kong 3.8 to 3.17: replies of OpenAI are scanned, streamed or not, and streamed replies of Claude. Replies of Claude that are not streamed, of Gemini and of Ollama are not scanned: they go on, with a warning in the log. [v3](../custom-plugin-v3/) reads all of them
+- **Kong 3.8 and older:** a client that speaks HTTP/2 gets HTTP 500, because Kong can't buffer a reply for it. Leave `http2` out of `proxy_listen`. On 3.8.0 with `ai-proxy`, a refused reply arrives without the text of the refusal, and the client waits for it until it gives up
 - Single plugin instance per route — if you need different profiles for LLM vs MCP traffic, split them across separate Kong services/routes
 
 ## Troubleshooting
@@ -327,5 +337,4 @@ docker logs kong-container 2>&1 | grep -i "SecurePrismaAIRS"
 |-------|-------|
 | MCP `tools/call` not scanned | Confirm request has `"jsonrpc":"2.0"` or top-level `method` field; check logs for `MCP request detected` |
 | MCP response scan finds no body | Route may not be flushing the response body to Kong — check `kong.service.response.get_raw_body()` returns non-empty in your environment |
-| SSE-framed MCP response decodes empty | Confirm the upstream emits `event: message\ndata: {...}`; other SSE shapes are not stripped |
 | AI Proxy normalization missing | v2 priority (1000) runs before ai-proxy (770); use v1 if you need post-normalization scanning |

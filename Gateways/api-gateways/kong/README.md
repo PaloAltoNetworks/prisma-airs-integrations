@@ -10,7 +10,7 @@ The contents of this repository are community examples and reference implementat
 
 | Integration | Prompt Scan | Response Scan | Pre/Post Tool | Multi-Provider | Best For |
 |-------------|:-----------:|:-------------:|:-------------:|:--------------:|----------|
-| [Custom Plugin (v1)](custom-plugin/) | ✅ | ✅ | ❌ | ✅ (via AI Gateway) | LLM-only traffic, full ai-proxy compatibility |
+| [Custom Plugin (v1)](custom-plugin/) | ✅ | ✅ | ❌ | ⚠️ (OpenAI's format) | LLM-only traffic in OpenAI's format |
 | [Custom Plugin (v2 — MCP-aware)](custom-plugin-v2/) | ✅ | ✅ | ✅ | ⚠️ (OpenAI + Bedrock Converse native) | LLM + MCP `tools/call` inspection |
 | [Request Callout](../../ai-gateways/kong/request-callout/) | ✅ | ❌ | ❌ | ❌ | Kong Konnect SaaS, OpenAI only |
 | [Custom Plugin (v3)](custom-plugin-v3/) | ✅ | ✅ | ✅ | ✅ (native, 9 shapes) | Full MCP method coverage, buffered SSE, DLP, and a test suite |
@@ -28,15 +28,12 @@ capability* of Kong Gateway 3.x referred to under Multi-Provider Support below.
 
 ### Multi-Provider Support
 
-The v1 custom plugin supports all LLM providers when used with [Kong AI Gateway](https://developer.konghq.com/ai-gateway/):
+[v3](custom-plugin-v3/) reads the format of any provider, with and without Kong's [AI Proxy plugin](https://developer.konghq.com/plugins/ai-proxy/) on the route.
 
-- OpenAI / Azure OpenAI
-- Anthropic Claude
-- Google Gemini / Vertex AI
-- AWS Bedrock
-- Mistral, Cohere, and more
+v1 and v2 see a reply in the provider's own format, because AI Proxy translates it only afterwards. A reply in a format they don't read goes on without a scan, with a warning in the log:
 
-Kong's AI Proxy plugin normalizes requests/responses to OpenAI format. See [custom-plugin README](custom-plugin/README.md#multi-provider-support-kong-ai-gateway) for setup.
+- **v1** scans replies in OpenAI's format, streamed or not. Behind AI Proxy, replies of Claude and Ollama are not scanned, and requests to Gemini are refused. See the [v1 README](custom-plugin/README.md#multi-provider-support-kong-ai-gateway).
+- **v2** scans replies of OpenAI and Bedrock Converse, and streamed replies of Claude. See the [v2 README](custom-plugin-v2/README.md#limitations).
 
 > v2 runs at priority 1000 (above ai-proxy at 770) and parses OpenAI + Bedrock Converse request shapes directly. Use v1 if you need ai-proxy normalization to run first.
 
