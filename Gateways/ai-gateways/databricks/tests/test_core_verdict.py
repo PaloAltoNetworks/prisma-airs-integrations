@@ -16,11 +16,11 @@ def test_clean_allow_allows():
 
 def test_block_denies_with_types_and_report():
     v = decide([ans("dlp_block")], CFG, S)
-    assert v.result == "DENY" and v.reason == "Blocked by Prisma AIRS: dlp. Report R-test-1."
+    assert v.result == "DENY" and v.reason == "Blocked by Prisma AIRS: dlp. Scan ID scan-R-test-1."
 
 
 def test_reply_block_names_reply_detection():
-    assert decide([ans("reply_block")], CFG, S).reason == "Blocked by Prisma AIRS: dlp. Report R-test-2."
+    assert decide([ans("reply_block")], CFG, S).reason == "Blocked by Prisma AIRS: dlp. Scan ID scan-R-test-2."
 
 
 @pytest.mark.parametrize("name", ["allow_timeout_flag", "allow_error_flag", "allow_errors_list", "category_error",
@@ -64,9 +64,9 @@ def test_reason_never_carries_airs_text_or_detected_data():
     assert "1111" not in v.reason and "masked" not in v.reason
 
 
-def test_report_id_is_sanitized():
-    a = AirsAnswer(200, dict(ans("dlp_block").body, report_id="R1\nInjected text " + "x" * 200), None)
-    assert decide([a], CFG, S).reason == "Blocked by Prisma AIRS: dlp. Report R1Injectedtext" + "x" * 50 + "."
+def test_scan_id_is_sanitized():
+    a = AirsAnswer(200, dict(ans("dlp_block").body, scan_id="R1\nInjected text " + "x" * 200), None)
+    assert decide([a], CFG, S).reason == "Blocked by Prisma AIRS: dlp. Scan ID R1Injectedtext" + "x" * 50 + "."
 
 
 def test_scan_and_report_ids_are_kept():

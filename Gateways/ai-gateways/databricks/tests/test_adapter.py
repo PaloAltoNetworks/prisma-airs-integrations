@@ -48,7 +48,7 @@ def test_documented_model_call_with_card_is_denied():
                                              ". Please refund me."}], "max_tokens": 512}},
             "config": dict(CFG_JSON, phases="pre_call")}
     fake = FakeScan()
-    assert handle(body, S, fake) == {"result": "DENY", "reason": "Blocked by Prisma AIRS: dlp. Report R-test-1."}
+    assert handle(body, S, fake) == {"result": "DENY", "reason": "Blocked by Prisma AIRS: dlp. Scan ID scan-R-test-1."}
     assert fake.requests[0]["tr_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
 
 
